@@ -12,8 +12,9 @@ export WS_TMUX_SOCKET="$SOCK"
 export GHQ_ROOT="$TMP/ghq"
 export GHQ_BIN="ghq-not-installed"
 export WS_PANES_MAX=8
-# ws next の記録（next-last.json）と、ws step が読む mod の共有状態（shared.json）を手元の環境に触れさせない
+# ws next の記録（next-last.json）、ws step が読む mod の共有状態（shared.json）、claude の既定の引数の設定ファイル（config.json）を手元の環境に触れさせない
 export XDG_CACHE_HOME="$TMP/cache"
+export XDG_CONFIG_HOME="$TMP/config"
 export HERDR_APP_HOME="$TMP/herdr-app"
 unset TMUX TMUX_PANE
 
@@ -390,6 +391,25 @@ if command -v nvim >/dev/null 2>&1; then
 else
   echo "  (nvim が無いので省略)"
 fi
+
+echo "claude の既定の引数（設定ファイルの claudeArgs）"
+last_run_argv() { state '[.log[] | select(.[0]=="terminal.run")][-1][1].argv | join(" ")'; }
+last_sent_text() { state '[.log[] | select(.[0]=="terminal.send")][-1][1].text'; }
+mkdir -p "$XDG_CONFIG_HOME/herdr-tools"
+echo '{ "claudeArgs": ["--permission-mode", "bypassPermissions"] }' >"$XDG_CONFIG_HOME/herdr-tools/config.json"
+WITH_DEFAULTS="$(ws new "$FEAT" -- --model x | cut -f1)"
+check "ws new は既定の引数、-- の後ろの引数の順で渡す" "$(last_run_argv)" "claude --permission-mode bypassPermissions --model x"
+echo '{"session_id":"sess-defaults"}' | HC_TERMINAL_ID="$WITH_DEFAULTS" ws hook session-start
+edit_state "(.terminals[] | select(.address==\"$WITH_DEFAULTS\") | .foreground) = {\"name\":\"zsh\"}"
+check "ws resume も既定の引数を渡す" "$(ws resume "$WITH_DEFAULTS" >/dev/null; last_sent_text)" "claude --resume sess-defaults --permission-mode bypassPermissions"
+ws stop "$WITH_DEFAULTS" >/dev/null
+WITHOUT_DEFAULTS="$(ws new "$FEAT" --no-default-claude-args -- --model x | cut -f1)"
+check "--no-default-claude-args は既定の引数を渡さない" "$(last_run_argv)" "claude --model x"
+ws stop "$WITHOUT_DEFAULTS" >/dev/null
+echo '{ "claudeArgs": "--permission-mode bypassPermissions" }' >"$XDG_CONFIG_HOME/herdr-tools/config.json"
+check "設定ファイルの書き方が誤りなら起動しない" "$(ws new "$FEAT" 2>&1 | grep -c 'claudeArgs は文字列の配列で')" "1"
+check "設定ファイルが誤りでも hook は失敗しない" "$(echo '{"session_id":"x"}' | ws hook session-start; echo $?)" "0"
+rm "$XDG_CONFIG_HOME/herdr-tools/config.json"
 
 echo
 echo "E2E: $pass checks passed"

@@ -10,6 +10,8 @@ import type { AgentRuntime, PromptColorThemes, SessionTitles, UsageStore, Worksp
 interface WsCoreOptions {
   home?: string;
   claudeBin?: string;
+  /** 起動と再開のどちらでも、claude に毎回渡す引数。起動のときに呼び出し側が渡した引数は、この後ろに並べる */
+  defaultClaudeArgs?: string[];
   resumeWaitMs?: number;
   stopWaitMs?: number;
   usageStore?: UsageStore;
@@ -30,6 +32,7 @@ function assertThemeColor(color: string) {
 
 export class WsCore {
   private readonly claudeBin: string;
+  private readonly defaultClaudeArgs: string[];
 
   constructor(
     private readonly runtime: AgentRuntime,
@@ -37,6 +40,7 @@ export class WsCore {
     private readonly opts: WsCoreOptions = {},
   ) {
     this.claudeBin = opts.claudeBin ?? "claude";
+    this.defaultClaudeArgs = opts.defaultClaudeArgs ?? [];
   }
 
   async snapshot(opts: { allEntries?: boolean; alwaysShow?: string[] } = {}) {
@@ -123,7 +127,7 @@ export class WsCore {
       if (!a.claudeSessionId) return { resumed: false, reason: "no-session-id" } as const;
       return { resumed: false, reason: "running" } as const;
     }
-    await this.runtime.type(a.id, claudeResumeCommand(this.claudeBin, a.claudeSessionId!));
+    await this.runtime.type(a.id, claudeResumeCommand(this.claudeBin, a.claudeSessionId!, this.defaultClaudeArgs));
     await this.waitUntilProgramIsBack(a.id);
     return { resumed: true, claudeSessionId: a.claudeSessionId! } as const;
   }
@@ -143,7 +147,7 @@ export class WsCore {
     const worktree = inspection.toplevel ?? path;
     const workspace = inspection.commonDir ? mainRepositoryOf(inspection.commonDir) : worktree;
     const promptColorTheme = launch.promptColor ? await this.promptColorThemes().create(launch.promptColor) : undefined;
-    const command = [this.claudeBin, ...(promptColorTheme ? claudeThemeArgs(promptColorTheme) : []), ...(launch.claudeArgs ?? [])];
+    const command = [this.claudeBin, ...this.defaultClaudeArgs, ...(promptColorTheme ? claudeThemeArgs(promptColorTheme) : []), ...(launch.claudeArgs ?? [])];
     return this.runtime.start({ workspace, worktree, repo: basename(workspace), branch: inspection.branch ?? null, command, promptColorTheme });
   }
 

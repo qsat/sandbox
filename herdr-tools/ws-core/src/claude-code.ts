@@ -1,8 +1,8 @@
 import { shellQuote } from "@herdr-tools/utils/shell-quote";
 import type { ClaudeUsage, UsageWindow } from "./domain/usage";
 
-export function claudeResumeCommand(claudeBin: string, sessionId: string) {
-  return `${claudeBin} --resume ${shellQuote(sessionId)}`;
+export function claudeResumeCommand(claudeBin: string, sessionId: string, claudeArgs: string[] = []) {
+  return [claudeBin, "--resume", ...[sessionId, ...claudeArgs].map(shellQuote)].join(" ");
 }
 
 /** Claude Code のカスタムのテーマが受け付ける色の書き方。受け付けない色は Claude Code が黙って無視する */

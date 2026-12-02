@@ -6,6 +6,7 @@ import { expandHome } from "@herdr-tools/utils/expand-home";
 import { agentsInMissingWorktrees, looksLikePath, prWorktreeMessage, worktreeCreatedMessage } from "@herdr-tools/ws-core";
 import { itemId, itemLabel, parseEditFile, parseHunkSource, renderText, runPopup, sessionsOfMissingWorktrees, toListJson, usageLine } from "@herdr-tools/tmux";
 import { composeFromEnv } from "./src/compose-from-env";
+import { readDefaultClaudeArgs } from "./src/read-default-claude-args";
 
 const USAGE = `ws - エージェントを workspace > worktree > agent で一覧・移動する
 
@@ -13,15 +14,16 @@ const USAGE = `ws - エージェントを workspace > worktree > agent で一覧
   ws list [--json] [--all]                         一覧（--all で ghq の全エントリ）
   ws go <ref> [--client <name> | --from-app] [--dry-run]
                                                    移動。ref は worktree のパスかエージェントの id／名前
-  ws new [<worktree>] [--color <色>] [--here | --attach] [--client <name> | --from-app] [-- <claude の引数>]
+  ws new [<worktree>] [--color <色>] [--here | --attach] [--client <name> | --from-app] [--no-default-claude-args] [-- <claude の引数>]
                                                    エージェント起動。--here は今の端末で会話、--attach は agents ウィンドウへ移動。
+                                                   claude には「既定の引数」「-- の後ろの引数」の順で渡す（下の「claude の既定の引数」を参照）。
                                                    --color は、プロンプトの枠の線の色（#rrggbb・#rgb・rgb(r,g,b)・ansi256(n)・ansi:<名前>）。付けたエージェントは ws color で色を変えられる
-  ws create <branch> [<worktree>] [--from <rev>] [--no-agent] [--color <色>] [--here | --attach] [--client <name> | --from-app] [-- <claude の引数>]
-                                                   ブランチの worktree を本体の横に作り、そこでエージェントを起動する（--no-agent で起動しない。--color・--here・--attach は ws new と同じ）。
+  ws create <branch> [<worktree>] [--from <rev>] [--no-agent] [--color <色>] [--here | --attach] [--client <name> | --from-app] [--no-default-claude-args] [-- <claude の引数>]
+                                                   ブランチの worktree を本体の横に作り、そこでエージェントを起動する（--no-agent で起動しない。--color・--here・--attach・--no-default-claude-args は ws new と同じ）。
                                                    新しいブランチは --from、origin の同じ名前のブランチ、<worktree>（既定は今いる場所）の HEAD の順で分ける元を決める
   ws destroy <worktree> [--force] [--dry-run]      worktree のエージェントを止め、worktree とブランチ（マージ済みのときだけ）を消し、tmux セッションを閉じる。
                                                    未コミットの変更・追跡されていないファイル・submodule があれば --force が要る。本体の worktree は消さない
-  ws resume <agent>                                再開できるなら claude --resume <id> を送る（何度呼んでも安全）
+  ws resume <agent> [--no-default-claude-args]     再開できるなら claude --resume <id> <既定の引数> を送る（何度呼んでも安全）
   ws stop <agent>                                  エージェントを止め、終了を待って一覧から消す（<agent> は id か名前）
   ws color <agent> <色>                            --color を付けて起動したエージェントの、プロンプトの枠の線の色を変える（起動中のセッションに反映される）
   ws close [<ref>] [--stop-agents]                 ref（既定は今いる worktree）の tmux セッションを閉じる。エージェントは止めない。
@@ -44,9 +46,21 @@ const USAGE = `ws - エージェントを workspace > worktree > agent で一覧
   ws hook session-start                            Claude Code の SessionStart hook
   ws statusline [--quiet]                          Claude Code の statusLine。5h / 週の利用上限を記録して表示する
   ws prune [--dry-run] [--yes]                     場所が消えた worktree のセッション・エージェントを片付ける
+
+claude の既定の引数:
+  ws が起動・再開する claude に毎回渡す引数を、設定ファイル ~/.config/herdr-tools/config.json（XDG_CONFIG_HOME があれば、その下の herdr-tools/config.json）の claudeArgs に書く。
+    { "claudeArgs": ["--permission-mode", "bypassPermissions"] }
+  渡す先は、ws new・ws create・ws ui の起動と、ws resume・ws ui の再開。ユーザーが自分で起動する claude には渡さない。
+  ws new・ws create は「既定の引数」「-- の後ろの引数」の順で claude に渡す。同じオプションを両方に書いたときに claude がどちらを使うかは確かめていないので、
+  既定の引数と違う値で起動するときは --no-default-claude-args を付けて、既定の引数を渡さずに起動する。
+    ws new --no-default-claude-args -- --permission-mode plan "<依頼の文>"
+  ws resume は、起動のときの引数を引き継がず、今の設定ファイルの既定の引数だけを渡す（--no-default-claude-args で起動したエージェントにも渡す。渡さずに再開するときは ws resume <agent> --no-default-claude-args）。
 `;
 
-const VALUE_FLAGS = new Set(["--client", "--pane", "--max", "--commit", "--file", "--pr", "--gh-commit", "--range", "--against", "--from", "--color"]);
+/** claude を起動・再開するコマンド。hook や statusline など、ほかのコマンドは設定ファイルを読まない（設定ファイルの誤りで止めない） */
+const COMMANDS_THAT_RUN_CLAUDE = new Set(["new", "create", "resume", "ui"]);
+
+const VALUE_FLAGS =new Set(["--client", "--pane", "--max", "--commit", "--file", "--pr", "--gh-commit", "--range", "--against", "--from", "--color"]);
 
 function parseArgs(argv: string[]) {
   const positional: string[] = [];
@@ -104,7 +118,8 @@ async function main(argv: string[]) {
     return 0;
   }
   const p = parseArgs(restArgs);
-  const { core, nav, prWorktrees, worktrees, changeAmounts } = composeFromEnv(process.env);
+  const usesDefaultClaudeArgs = COMMANDS_THAT_RUN_CLAUDE.has(cmd) && !has(p, "--no-default-claude-args");
+  const { core, nav, prWorktrees, worktrees, changeAmounts } = composeFromEnv(process.env, usesDefaultClaudeArgs ? await readDefaultClaudeArgs(process.env) : []);
   const goOpts = { client: str(p, "--client"), fromApp: has(p, "--from-app") };
   /** path でエージェントを起動する（ws new と ws create で同じ）。--here は今の端末で会話、--attach は agents ウィンドウへ移動、どちらも無ければ起動だけして id と名前を出す */
   const startAgentIn = async (path: string) => {
@@ -153,7 +168,7 @@ async function main(argv: string[]) {
     }
     case "resume": {
       const ref = p.positional[0];
-      if (!ref) throw new Error("ws resume <agent>");
+      if (!ref) throw new Error("ws resume <agent> [--no-default-claude-args]");
       const r = await core.resume(ref);
       process.stdout.write(r.resumed ? `resumed ${ref} (${r.claudeSessionId})\n` : `skip ${ref}: ${r.reason}\n`);
       return r.resumed || r.reason !== "not-found" ? 0 : 1;

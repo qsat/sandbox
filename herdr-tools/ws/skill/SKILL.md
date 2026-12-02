@@ -64,6 +64,7 @@ ws create <新しいブランチ名> [<リポジトリのどれかの worktree>]
 
 - エージェントの id は `ws stop`・`ws resume` に渡す
 - `--` の後ろは claude の引数になる。依頼の文のほかに `--model sonnet` などを渡せる
+- ユーザーが設定ファイル（`~/.config/herdr-tools/config.json` の `claudeArgs`）に書いた既定の引数（権限のモードなど）は、`ws` が `--` の後ろの引数の前に付けて claude に渡す。そのため、設定ファイルにある引数を `--` の後ろに書き足さない。設定ファイルの中身は `ws --help` の「claude の既定の引数」の書き方で確認する。`--no-default-claude-args` は、ユーザーが既定の引数なしの起動を頼んだときだけ付ける
 - `ws create` は worktree を本体のリポジトリの横（`<本体のフォルダー名>=<ブランチ名>`）に作る
 - 新しいブランチを分ける元は、次の順で決まる（`ws --help`）。main から分けたいときは `--from main` を付ける
 

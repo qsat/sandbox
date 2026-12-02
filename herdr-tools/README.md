@@ -123,12 +123,13 @@ mod は TypeScript で書き、`bun build` で `herdr` / `gpui-kit` だけを外
 ws list [--json] [--all]                         Workspace > Worktree > Agent の木（--all で ghq の全エントリ）
 ws go <ref> [--client <name> | --from-app] [--dry-run]
                                                  移動。ref は worktree のパス（配下でも可）かアドレス／端末名
-ws new [<worktree>] [--color <色>] [--here | --attach] [--client <name> | --from-app] [-- <claude の引数>]
-                                                 --color はプロンプトの枠の線の色（下の「エージェントごとのプロンプトの枠の色」を参照）
-ws create <branch> [<worktree>] [--from <rev>] [--no-agent] [--color <色>] [--here | --attach] [--client <name> | --from-app] [-- <claude の引数>]
+ws new [<worktree>] [--color <色>] [--here | --attach] [--client <name> | --from-app] [--no-default-claude-args] [-- <claude の引数>]
+                                                 --color はプロンプトの枠の線の色（下の「エージェントごとのプロンプトの枠の色」を参照）。
+                                                 claude には「既定の引数」「-- の後ろの引数」の順で渡す（下の「claude の既定の引数」を参照）
+ws create <branch> [<worktree>] [--from <rev>] [--no-agent] [--color <色>] [--here | --attach] [--client <name> | --from-app] [--no-default-claude-args] [-- <claude の引数>]
                                                  ブランチの worktree を本体の横に作り、そこでエージェントを起動する（下の「ws create / ws destroy」を参照）
 ws destroy <worktree> [--force] [--dry-run]      worktree のエージェントを止め、worktree とマージ済みのブランチを消し、tmux セッションを閉じる（下の「ws create / ws destroy」を参照）
-ws resume <agent>                                再開できるなら claude --resume <id> を送る（何度呼んでも安全）
+ws resume <agent> [--no-default-claude-args]     再開できるなら claude --resume <id> <既定の引数> を送る（何度呼んでも安全）
 ws stop <agent>                                  エージェントを止め、終了を待って一覧から消す（<agent> は id か名前。エージェントでない端末は触らない）
 ws color <agent> <色>                            --color を付けて起動したエージェントの、プロンプトの枠の線の色を変える（下の「エージェントごとのプロンプトの枠の色」を参照）
 ws close [<ref>] [--stop-agents]                 ref（既定は今いる worktree）の tmux セッションを閉じる。エージェントは herdr-core で動き続ける。--stop-agents を付けると、その worktree のエージェントをすべて止めて一覧から消してから閉じる（呼び出したエージェント自身がその worktree にいるときは、何も止めずに失敗する）
@@ -269,6 +270,28 @@ nvim を止めると保存していない編集を失うので、`ws edit` は�
 - `.gitignore` に当てはまるファイル（`node_modules` など）は、`--force` が無くても worktree と一緒に消える（`git worktree remove` の動作）
 - 場所がもう消えている worktree は扱わない（`ws prune` で片付ける）
 - push していないコミットがあっても、worktree は消す。コミットはブランチに残る（マージされていないブランチは 3 で残るため）
+
+### claude の既定の引数（設定ファイルの `claudeArgs`）
+
+`ws` が起動・再開する claude に毎回渡す引数を、設定ファイル `~/.config/herdr-tools/config.json`
+（`XDG_CONFIG_HOME` があれば、その下の `herdr-tools/config.json`）の `claudeArgs` に、文字列の配列で書く。
+
+```json
+{ "claudeArgs": ["--permission-mode", "bypassPermissions"] }
+```
+
+環境変数ではなく設定ファイルにしたのは、Herdr app のボタンと tmux のキーから起動した `ws` には、シェルの設定ファイルで定義した環境変数が届かないためである。
+ユーザーが `claude` と打って自分で起動するセッションには渡さない（`~/.claude/settings.json` は読み書きしない）。
+
+| 操作 | claude に渡す引数 |
+| --- | --- |
+| `ws new`・`ws create`・`cc`・agent-board の「＋ claude」ボタン・`ws ui` の `n` キーでの起動 | 既定の引数、`--` の後ろの引数の順 |
+| `ws resume`・agent-board の再開ボタン・`ws ui` の `R` キーでの再開 | `--resume <id>`、既定の引数の順。起動のときに `--` の後ろで渡した引数と、起動のときの `--no-default-claude-args` は引き継がない |
+| `--no-default-claude-args` を付けた `ws new`・`ws create`・`ws resume` | 既定の引数を渡さない |
+
+- 既定の引数と同じオプションを `--` の後ろにも書いたときに claude がどちらを使うかは、確かめていない。既定の引数と違う値で起動するときは `--no-default-claude-args` を付ける（`ws new --no-default-claude-args -- --permission-mode plan "<依頼の文>"`）
+- 設定ファイルが JSON として読めない・`claudeArgs` が文字列の配列でないときは、起動と再開を断る（既定の引数なしで起動しない）。`ws hook`・`ws statusline` など、claude を起動しないコマンドは設定ファイルを読まない
+- 設定ファイルを変えると、次の起動と再開から使われる。動いているエージェントは変わらない
 
 ### worktree の変更量（`ws changes`）
 
@@ -562,7 +585,7 @@ Herdr app で開いただけのシェルは出さない。
 | `ws panes` の上限 | 8（開くものと集めるものを合わせて、注意が要る順に選び、超えた分は省略と表示） | `--max` / `WS_PANES_MAX`（0 以上の整数。それ以外は断る） |
 | `ws panes` で再開できるエージェント | 再開しないで開く（`ws go` と同じ） | — |
 | `ws prune` でエージェントを終了する条件 | 記録した worktree の場所が消えたもの。確認プロンプトで y のときだけ（`--yes` で省略） | ws-core の `agentsInMissingWorktrees` |
-| 再開時のコマンド | `claude --resume <id>`（元の引数は引き継がない） | `WS_CLAUDE_BIN` |
+| 再開時のコマンド | `claude --resume <id> <既定の引数>`（起動のときに `--` の後ろで渡した引数は引き継がない） | `WS_CLAUDE_BIN`、設定ファイルの `claudeArgs` |
 
 自動で `ws panes` を開くこと、`C-\` が tmux に取られて `hc attach` を切り離せない件、同名リポジトリのセッション名衝突、メモリ表示、sbx は未着手（設計書どおり当面やらない／後で検討）。
 
@@ -599,6 +622,6 @@ bun run build:mod   # mod だけ
 E2E は `git worktree` で `repo` と `repo=branch` を横並びに作り、tmux のコントロールモードのクライアントを切り替え対象にして、
 list / new / hook / go（全分岐）/ resume / stop / panes / new --attach / prune / next / step / ui / close を確かめる。
 
-環境変数: `HC_BIN`（hc のパス）、`WS_TMUX_SOCKET`（`tmux -L`）、`TMUX_BIN`、`GHQ_ROOT`、`GHQ_BIN`、`GIT_BIN`、`GH_BIN`、`HUNK_BIN`、`WS_SESSION_LABEL`、`WS_CLAUDE_BIN`、`WS_PANES_MAX`、`WS_DEBUG`。
+環境変数: `HC_BIN`（hc のパス）、`WS_TMUX_SOCKET`（`tmux -L`）、`TMUX_BIN`、`GHQ_ROOT`、`GHQ_BIN`、`GIT_BIN`、`GH_BIN`、`HUNK_BIN`、`WS_SESSION_LABEL`、`WS_CLAUDE_BIN`、`WS_PANES_MAX`、`WS_DEBUG`、`XDG_CONFIG_HOME`（claude の既定の引数の設定ファイルを置くフォルダー）。
 
 クライアントを足すとき（別の端末マルチプレクサなど）は、ws-core の `WsCore` と木（`Tree` / `Locate`）だけを使って `tmux/` と同じ形で作る。ws-core には手を入れない。

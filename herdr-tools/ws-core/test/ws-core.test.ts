@@ -105,6 +105,17 @@ describe("WsCore", () => {
     expect(rt.started[0]).toEqual({ workspace: REPO, worktree: WT, repo: "api", branch: "feat", command: ["claude", "--model", "x"] });
   });
 
+  test("既定の claude の引数は、起動では呼び出し側の引数の前に並べ、再開では --resume <id> の後ろに付ける", async () => {
+    const rt = new InMemoryRuntime();
+    const core = new WsCore(rt, source(), { defaultClaudeArgs: ["--permission-mode", "bypassPermissions"], resumeWaitMs: 500 });
+    await core.startAgent(WT, { claudeArgs: ["--model", "x", "最初の 依頼"] });
+    expect(rt.started[0]!.command).toEqual(["claude", "--permission-mode", "bypassPermissions", "--model", "x", "最初の 依頼"]);
+    rt.agents[0]!.claudeSessionId = "s1";
+    rt.agents[0]!.programLost = true;
+    await core.resume("a1");
+    expect(rt.sent).toEqual([["a1", "claude --resume s1 --permission-mode bypassPermissions"]]);
+  });
+
   test("newAgent は無いディレクトリを拒む", async () => {
     const core = new WsCore(new InMemoryRuntime(), source());
     await expect(core.startAgent("/nope")).rejects.toThrow("ディレクトリがありません");
