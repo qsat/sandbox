@@ -9,7 +9,8 @@
     "docs:build": "vitepress build docs",
     "docs:preview": "vitepress preview docs",
     "quint:check": "node scripts/check-quint.ts",
-    "mbt:check": "node mbt/replay.ts"
+    "mbt": "node mbt/replay.ts",
+    "mbt:fixed": "node mbt/replay.ts mbt/bank_fixed.ts"
   },
   "devDependencies": {
     "@informalsystems/quint": "0.35.0",

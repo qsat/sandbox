@@ -189,6 +189,20 @@ function checkChapter(file: string) {
     if (src && content.trim() !== PRELUDES[src]?.trim()) {
       fail(where, `prelude-source="${src}" のコードが preludes.ts の前提定義と一致しない`)
     }
+    // same-as="mbt/bank_mbt.qnt" のように書くと、リポジトリのファイルが、このブロックから作る .qnt と同じかを確かめる
+    const sameAs = info.attrs['same-as']
+    if (sameAs) {
+      const expected = buildQuintSource([...withCode, content].join('\n\n'), info.prelude)
+      let actual = ''
+      try {
+        actual = readFileSync(join(root, sameAs), 'utf8')
+      } catch {
+        fail(where, `same-as="${sameAs}" のファイルがない`)
+      }
+      if (actual && actual !== expected) {
+        fail(where, `same-as="${sameAs}" のファイルの中身が、このコードブロックと一致しない`)
+      }
+    }
     checkCase({
       where,
       code: [...withCode, content].join('\n\n'),

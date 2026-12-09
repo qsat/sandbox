@@ -20,7 +20,6 @@ const EXPECT_LABEL: Record<string, string> = {
 }
 
 export default defineConfig({
-  ignoreDeadLinks: process.env.IGNORE_DEAD_LINKS === '1',
   lang: 'ja-JP',
   title: 'プログラマのための Quint 入門',
   description:
