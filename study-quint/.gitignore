@@ -3,3 +3,4 @@ docs/.vitepress/dist/
 docs/.vitepress/cache/
 .check/
 mbt/*.itf.json
+_apalache-out/
