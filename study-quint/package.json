@@ -1,0 +1,19 @@
+{
+  "name": "quint-for-programmers",
+  "version": "1.0.0",
+  "private": true,
+  "description": "プログラマのための Quint 入門 — ハンズオン Web 教材",
+  "type": "module",
+  "scripts": {
+    "docs:dev": "vitepress dev docs",
+    "docs:build": "vitepress build docs",
+    "docs:preview": "vitepress preview docs",
+    "quint:check": "node scripts/check-quint.ts",
+    "mbt:check": "node mbt/replay.ts"
+  },
+  "devDependencies": {
+    "@informalsystems/quint": "0.35.0",
+    "markdown-it-cjk-friendly": "^3.0.0",
+    "vitepress": "^1.6.4"
+  }
+}
