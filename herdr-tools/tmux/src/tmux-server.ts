@@ -1,10 +1,15 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { withDirLock } from "@herdr-tools/utils/with-dir-lock";
 import { run } from "@herdr-tools/utils/run";
 import { runInteractive } from "@herdr-tools/utils/run-interactive";
 import { runOk } from "@herdr-tools/utils/run-ok";
 import { markCurrentPanes, withoutSidebars } from "./current-pane";
-import { LAYOUT_BEFORE_SIDEBAR_OPTION, SIDEBAR_PANE_OPTION, widthIn, type SidebarPane } from "./plans/sidebar";
+import { LAYOUT_BEFORE_SIDEBAR_OPTION, SIDEBAR_PANE_OPTION, widthIn, type ClientView, type SidebarPane } from "./plans/sidebar";
 
 export const AGENT_PANE_OPTION = "@ws_agent";
+/** サイドバーを置き直す間の鍵。サイドバー自身と、ほかの ws（移動・並べ直し）が同時に動かさないため */
+export const SIDEBAR_LOCK = join(homedir(), ".cache/herdr-tools/sidebar.lock");
 
 // tmux は -F の出力中のタブなどの制御文字を _ に置き換えるので、印字できる区切りを使う
 const FIELD_SEPARATOR = "|@@|";
@@ -100,17 +105,41 @@ export class TmuxServer {
     return this.read(["-t", paneId, "#{window_id}"]);
   }
 
+  async clientViews(): Promise<ClientView[]> {
+    const lines = await this.linesOrNoneWhenServerIsDown(["list-clients", "-F", format("#{client_name}", "#{window_id}", "#{client_activity}", "#{window_zoomed_flag}")]);
+    return lines.map((l) => {
+      const [name = "", windowId = "", activity, zoomed] = fields(l);
+      return { name, windowId, activity: Number(activity), zoomed: zoomed === "1" };
+    });
+  }
+
+  /** ペインのあるセッションで、直前にいたウィンドウ（無ければ 1 つ前）へ移る。ほかにウィンドウが無ければ false */
+  async goToPreviousWindow(paneId: string) {
+    const [session = "", windows] = fields((await this.read(["-t", paneId, format("#{session_id}", "#{session_windows}")])) ?? "");
+    if (!session || Number(windows) < 2) return false;
+    const last = await run(this.bin, this.argv(["last-window", "-t", `${session}:`]));
+    if (last.code !== 0) await this.exec(["previous-window", "-t", `${session}:`]);
+    return true;
+  }
+
+  /** window のペインのうち、サイドバーでないもの */
+  private async mainPanes(windowTarget: string) {
+    const lines = await this.linesOrNoneWhenServerIsDown(["list-panes", "-t", windowTarget, "-F", format("#{pane_id}", `#{${SIDEBAR_PANE_OPTION}}`)]);
+    const panes = lines.map(fields);
+    return { panes: panes.filter(([, sidebar]) => !sidebar).map(([id]) => id!), hasSidebar: panes.some(([, sidebar]) => sidebar) };
+  }
+
   /** どれかのクライアントが今見ているウィンドウ */
   shownWindows() {
     return this.linesOrNoneWhenServerIsDown(["list-clients", "-F", "#{window_id}"]);
   }
 
   async sidebars(): Promise<SidebarPane[]> {
-    const lines = await this.linesOrNoneWhenServerIsDown(["list-panes", "-a", "-F", format("#{pane_id}", `#{${SIDEBAR_PANE_OPTION}}`, "#{window_id}", "#{pane_active}", "#{pane_width}", "#{pane_left}", "#{pane_height}", "#{window_width}", "#{window_height}")]);
+    const lines = await this.linesOrNoneWhenServerIsDown(["list-panes", "-a", "-F", format("#{pane_id}", `#{${SIDEBAR_PANE_OPTION}}`, "#{window_id}", "#{pane_active}", "#{pane_width}", "#{pane_left}", "#{pane_height}", "#{window_width}", "#{window_height}", "#{window_panes}")]);
     return lines.flatMap((l) => {
-      const [paneId = "", base = "", windowId = "", active, width, left, height, windowWidth, windowHeight] = fields(l);
+      const [paneId = "", base = "", windowId = "", active, width, left, height, windowWidth, windowHeight, windowPanes] = fields(l);
       if (!base) return [];
-      return [{ paneId, windowId, focused: active === "1", baseWidth: Number(base), width: Number(width), left: Number(left), height: Number(height), windowWidth: Number(windowWidth), windowHeight: Number(windowHeight) }];
+      return [{ paneId, windowId, focused: active === "1", baseWidth: Number(base), width: Number(width), left: Number(left), height: Number(height), windowWidth: Number(windowWidth), windowHeight: Number(windowHeight), windowPanes: Number(windowPanes) }];
     });
   }
 
@@ -179,7 +208,11 @@ export class TmuxServer {
   }
 
   /** window のペインを等分に並べる。サイドバーがあれば格子に組み込まず、いったん外して左端に置き直す */
-  private async tile(windowTarget: string) {
+  private tile(windowTarget: string) {
+    return withDirLock(SIDEBAR_LOCK, () => this.tileLocked(windowTarget));
+  }
+
+  private async tileLocked(windowTarget: string) {
     const windowId = await this.read(["-t", windowTarget, "#{window_id}"]);
     const sidebar = (await this.sidebars()).find((s) => s.windowId === windowId);
     if (!sidebar || !windowId) return void (await this.exec(["select-layout", "-t", windowTarget, "tiled"]));
@@ -209,7 +242,11 @@ export class TmuxServer {
 
   /** window を閉じる（中のプログラムも止まる）。その window を見ていたクライアントは、同じセッションの前にいた window へ移る */
   async killWindow(session: string, window: string) {
-    await this.exec(["kill-window", "-t", `${exact(session)}:${window}`]);
+    const target = `${exact(session)}:${window}`;
+    // サイドバーがいれば道連れにしない。ひとり残ったサイドバーが、前のウィンドウへ移ってこのウィンドウを閉じる
+    const { panes, hasSidebar } = await this.mainPanes(target);
+    if (!hasSidebar) return void (await this.exec(["kill-window", "-t", target]));
+    for (const pane of panes) await this.exec(["kill-pane", "-t", pane]);
   }
 
   /** window に付けたユーザーオプション（`@name`）の値。無ければ空 */
@@ -238,7 +275,9 @@ export class TmuxServer {
 
   /** 既にある window のペインを、argv を起動し直して作り直す（中のプログラムが生きていれば止める） */
   async respawnWindowRunning(session: string, window: string, cwd: string, argv: string[]) {
-    await this.exec(["respawn-pane", "-k", "-t", `${exact(session)}:${window}`, "-c", cwd, ...argv]);
+    const target = `${exact(session)}:${window}`;
+    const { panes, hasSidebar } = await this.mainPanes(target);
+    await this.exec(["respawn-pane", "-k", "-t", hasSidebar ? (panes[0] ?? target) : target, "-c", cwd, ...argv]);
   }
 
   async openAgentPane(session: string, window: string, cwd: string, agentId: string, command: string) {

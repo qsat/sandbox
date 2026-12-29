@@ -318,6 +318,19 @@ sleep 0.3
 check "離れたウィンドウは、元の並びに戻る" "$(t display-message -p -t "$API_WINDOW" '#{window_layout}')" "$LAYOUT"
 ws go "$API" --client "$CLIENT"
 check "ws go での移動にもついてくる" "$(side_window)" "$API_WINDOW"
+side_with_client() { [ "$(side_window)" = "$(client_at '#{window_id}')" ]; }
+t switch-client -c "$CLIENT" -t '=api=feat-auth'
+until_ok side_with_client
+check "tmux の操作でセッションを変えても、同じ左端に出続ける" "$(client_session) $(side_window) $(t display-message -p -t "$SIDE" '#{pane_left}')" "api=feat-auth $(client_at '#{window_id}') 0"
+t switch-client -c "$CLIENT" -t '=api'
+until_ok side_with_client
+TEMP_PANE="$(t new-window -P -F '#{pane_id}' -t '=api:' cat)"
+until_ok side_with_client
+check "新しいウィンドウにもついてくる" "$(side_window)" "$(t display-message -p -t "$TEMP_PANE" '#{window_id}')"
+t kill-pane -t "$TEMP_PANE"
+for _ in $(seq 50); do [ "$(side_window)" = "$API_WINDOW" ] && break; sleep 0.1; done
+check "本体のペインが終わると、前のウィンドウへ移る（サイドバーだけのウィンドウを残さない）" "$(client_at '#{window_id}') $(side_window)" "$API_WINDOW $API_WINDOW"
+sleep 0.3
 t send-keys -t "$SIDE" Escape q
 for _ in $(seq 50); do [ -z "$(side_pane)" ] && break; sleep 0.1; done
 check "q で閉じ、元の並びに戻る" "$(side_pane)|$(t display-message -p -t "$API_WINDOW" '#{window_layout}')" "|$LAYOUT"

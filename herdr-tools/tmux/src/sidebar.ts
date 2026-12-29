@@ -1,11 +1,16 @@
-import { decideSidebar, isDocked, planWidth, SIDEBAR_WIDTH, type SidebarPane } from "./plans/sidebar";
-import type { TmuxServer } from "./tmux-server";
+import { decideSidebar, isDocked, planFollow, planWidth, SIDEBAR_WIDTH, type SidebarPane } from "./plans/sidebar";
+import { SIDEBAR_LOCK, type TmuxServer } from "./tmux-server";
+import { withDirLock } from "@herdr-tools/utils/with-dir-lock";
 
 /** サイドバーのペインを、開く・今いるウィンドウへ持ってくる・閉じる */
 export class Sidebar {
   constructor(private readonly tmux: TmuxServer) {}
 
-  async toggle(opts: { paneId: string; command: string[]; width?: number }) {
+  toggle(opts: { paneId: string; command: string[]; width?: number }) {
+    return withDirLock(SIDEBAR_LOCK, () => this.toggleLocked(opts));
+  }
+
+  private async toggleLocked(opts: { paneId: string; command: string[]; width?: number }) {
     const windowId = await this.tmux.windowOf(opts.paneId);
     if (!windowId) throw new Error(`ペインがありません: ${opts.paneId}`);
     const move = decideSidebar(await this.tmux.sidebars(), windowId, await this.tmux.shownWindows());
@@ -30,15 +35,32 @@ export class Sidebar {
     return windowId ? (await this.tmux.sidebars()).find((s) => s.windowId === windowId) : undefined;
   }
 
-  /** 移動したクライアントについていく。移った先ではサイドバーではなく本体のペインにフォーカスを置く */
+  /** ws での移動のあと、すぐについていく。フォーカスはサイドバーではなく本体のペインに置く */
   async follow(sidebar: SidebarPane, client: string) {
-    const windowId = await this.tmux.windowShownBy(client);
-    // 会話ペインを開いたときの並べ直しで、位置や幅が変わっていることがあるので読み直す
-    const now = (await this.tmux.sidebars()).find((s) => s.paneId === sidebar.paneId);
-    if (!windowId || !now) return;
-    await this.dock(now, windowId);
+    await this.keepWith(sidebar.paneId, client);
     const after = (await this.tmux.sidebars()).find((s) => s.paneId === sidebar.paneId);
-    if (after?.focused) await this.tmux.focusLastPane(windowId);
+    if (after?.focused && after.windowId === (await this.tmux.windowShownBy(client))) await this.tmux.focusLastPane(after.windowId);
+  }
+
+  /**
+   * クライアントが見ているウィンドウに居続ける。どんな方法で移っても追いつけるよう、サイドバーの一覧が、変化のたびに自分で呼ぶ。
+   * ws での移動（follow）と同時に動くので、置き直しは鍵を取って 1 つずつにする。戻り値は、次に渡す client
+   */
+  keepWith(paneId: string, client: string | undefined) {
+    return withDirLock(SIDEBAR_LOCK, async () => {
+      const plan = async () => {
+        const [sidebars, clients] = await Promise.all([this.tmux.sidebars(), this.tmux.clientViews()]);
+        return { sidebar: sidebars.find((s) => s.paneId === paneId), ...planFollow(paneId, sidebars, clients, client) };
+      };
+      let now = await plan();
+      if (now.sidebar && now.move.kind === "leaveEmptyWindow") {
+        // ほかにウィンドウが無ければ、サイドバーも閉じる（最後のペインが終わったときの、tmux のいつもの動き）
+        if (!(await this.tmux.goToPreviousWindow(paneId))) await this.tmux.closeSidebar(now.sidebar);
+        now = await plan();
+      }
+      if (now.sidebar && now.move.kind === "dock") await this.dock(now.sidebar, now.move.windowId);
+      return now.client;
+    });
   }
 
   async close(paneId: string) {

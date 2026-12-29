@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { withoutSidebars } from "../src/current-pane";
-import { decideSidebar, planWidth, widthIn, type SidebarPane } from "../src/plans/sidebar";
+import { decideSidebar, planFollow, planWidth, widthIn, type ClientView, type SidebarPane } from "../src/plans/sidebar";
 
-const side = (more: Partial<SidebarPane> = {}): SidebarPane => ({ paneId: "%9", windowId: "@1", focused: false, baseWidth: 42, width: 42, left: 0, height: 50, windowWidth: 200, windowHeight: 50, ...more });
+const side = (more: Partial<SidebarPane> = {}): SidebarPane => ({ paneId: "%9", windowId: "@1", focused: false, baseWidth: 42, width: 42, left: 0, height: 50, windowWidth: 200, windowHeight: 50, windowPanes: 2, ...more });
 
 describe("ws sidebar を押したとき", () => {
   test("無ければ開き、今のウィンドウにあれば移り、もうそこにいれば戻る", () => {
@@ -13,6 +13,26 @@ describe("ws sidebar を押したとき", () => {
   test("見えていないウィンドウにあれば持ってくる。ほかのクライアントが見ているものは取り上げない", () => {
     expect(decideSidebar([side()], "@2", ["@2"]).kind).toBe("bring");
     expect(decideSidebar([side()], "@2", ["@1", "@2"]).kind).toBe("open");
+  });
+});
+
+describe("クライアントを追いかける", () => {
+  const at = (name: string, windowId: string, more: Partial<ClientView> = {}): ClientView => ({ name, windowId, activity: 0, zoomed: false, ...more });
+  test("付いているクライアントが別のウィンドウへ移ったら、ほかの人がここを見ていてもついていく", () => {
+    expect(planFollow("%9", [side()], [at("a", "@2"), at("b", "@1")], "a")).toEqual({ client: "a", move: { kind: "dock", windowId: "@2" } });
+    expect(planFollow("%9", [side()], [at("a", "@1"), at("b", "@2")], "a").move.kind).toBe("stay");
+  });
+  test("つなぎ直して名前が変わったら、サイドバーの無いクライアントに付き直す", () => {
+    const other = side({ paneId: "%8", windowId: "@3" });
+    expect(planFollow("%9", [side(), other], [at("b", "@3", { activity: 9 }), at("c", "@2", { activity: 5 })], "a")).toEqual({ client: "c", move: { kind: "dock", windowId: "@2" } });
+    expect(planFollow("%9", [side()], [], "a")).toEqual({ client: "a", move: { kind: "stay" } });
+  });
+  test("ズーム中のウィンドウと、もうサイドバーがあるウィンドウには入らない", () => {
+    expect(planFollow("%9", [side()], [at("a", "@2", { zoomed: true })], "a").move.kind).toBe("stay");
+    expect(planFollow("%9", [side(), side({ paneId: "%8", windowId: "@2" })], [at("a", "@2")], "a").move.kind).toBe("stay");
+  });
+  test("サイドバーだけが残ったウィンドウからは出る", () => {
+    expect(planFollow("%9", [side({ windowPanes: 1 })], [at("a", "@1")], "a").move.kind).toBe("leaveEmptyWindow");
   });
 });
 

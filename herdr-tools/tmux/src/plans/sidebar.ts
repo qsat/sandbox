@@ -15,6 +15,36 @@ export interface SidebarPane {
   height: number;
   windowWidth: number;
   windowHeight: number;
+  /** 同じウィンドウのペインの数（自分を含む） */
+  windowPanes: number;
+}
+
+/** クライアントが今見ているウィンドウ */
+export interface ClientView {
+  name: string;
+  windowId: string;
+  activity: number;
+  zoomed: boolean;
+}
+
+export type FollowMove = { kind: "stay" } | { kind: "dock"; windowId: string } | { kind: "leaveEmptyWindow" };
+
+/**
+ * サイドバーが、付いているクライアントを追いかけるためにすること。client は、前に付いていたクライアント。
+ * つなぎ直すとクライアントの名前が変わるので、いなくなっていれば、今ここを見ているもの、サイドバーの無いもののうち最後に使われたものの順に付き直す。
+ * - dock: クライアントが別のウィンドウへ移った。ズーム中のウィンドウはズームを解いてしまうので、解かれるまで待つ
+ * - leaveEmptyWindow: 本体のペインが全部終わり、サイドバーだけが残った
+ */
+export function planFollow(paneId: string, sidebars: SidebarPane[], clients: ClientView[], client: string | undefined): { client?: string; move: FollowMove } {
+  const me = sidebars.find((s) => s.paneId === paneId);
+  const hasOther = (windowId: string) => sidebars.some((s) => s.paneId !== paneId && s.windowId === windowId);
+  const owner =
+    clients.find((c) => c.name === client) ??
+    clients.find((c) => c.windowId === me?.windowId) ??
+    [...clients].sort((a, b) => b.activity - a.activity).find((c) => !hasOther(c.windowId));
+  if (!me || !owner) return { client, move: { kind: "stay" } };
+  if (owner.windowId !== me.windowId) return { client: owner.name, move: owner.zoomed || hasOther(owner.windowId) ? { kind: "stay" } : { kind: "dock", windowId: owner.windowId } };
+  return { client: owner.name, move: { kind: me.windowPanes === 1 ? "leaveEmptyWindow" : "stay" } };
 }
 
 export type SidebarMove = { kind: "open" } | { kind: "focus" | "bring" | "back"; sidebar: SidebarPane };

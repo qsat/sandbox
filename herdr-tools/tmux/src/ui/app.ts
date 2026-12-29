@@ -153,6 +153,25 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
     }
   };
 
+  /** サイドバーなら、クライアントが今見ているウィンドウに居続ける。一覧の読み直し（git を呼ぶ）を待たずに動く */
+  let client: string | undefined;
+  let following = false;
+  let followQueued = false;
+  const followClient = async () => {
+    const pane = opts.residentPane;
+    if (!pane || done) return;
+    if (following) {
+      followQueued = true;
+      return;
+    }
+    following = true;
+    do {
+      followQueued = false;
+      client = await nav.sidebar.keepWith(pane, client).catch(() => client);
+    } while (followQueued && !done);
+    following = false;
+  };
+
   let debounce: ReturnType<typeof setTimeout> | undefined;
   const scheduleReload = (delayMs = 200) => {
     if (debounce) clearTimeout(debounce);
@@ -164,8 +183,15 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
   stdin.resume();
   render();
   const unsubscribe = nav.core.subscribe(() => scheduleReload());
-  const watcher = opts.residentPane ? watchTmuxFocus(() => scheduleReload(50)) : undefined;
-  const timer = setInterval(() => void reload(), RELOAD_EVERY_MS);
+  const watcher = opts.residentPane ? watchTmuxFocus(() => {
+        void followClient();
+        scheduleReload(150);
+      }) : undefined;
+  void followClient();
+  const timer = setInterval(() => {
+    void followClient(); // hook の設定が無いとき・ズームが解かれたときのため
+    void reload();
+  }, RELOAD_EVERY_MS);
 
   await new Promise<void>((resolveDone) => {
     const finish = () => {
@@ -333,6 +359,7 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
       painted = [];
       out.write(`${ESC}[2J`);
       render();
+      void followClient(); // 本体のペインが終わると、サイドバーが広がる
       scheduleReload(100);
     };
     stdin.on("data", onData);
