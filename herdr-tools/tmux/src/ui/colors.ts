@@ -43,10 +43,8 @@ export function boardColors(t: AppTheme) {
     /** 状態の印。done だけは文字より薄い */
     mark: (s: string) => (s === "done" ? paint(code(BOARD_COLORS.done, BOARD_COLORS.doneOpacity)) : (status[s] ?? paint(code(t.unknown)))),
     bg: {
-      selected: bg(BOARD_COLORS.selectedBg),
+      selected: bg(BOARD_COLORS.repositoryHeaderBg),
       selectedUnfocused: bg(t.selected),
-      current: bg(BOARD_COLORS.currentPaneBg),
-      repository: bg(BOARD_COLORS.repositoryHeaderBg),
       confirm: bg(`${t.blocked.slice(0, 7)}40`),
       /** 行の中で選んでいるエージェント */
       stop: bg("#ffffff59"),

@@ -80,11 +80,8 @@ function agentMark(a: AgentNode, c: BoardPaints) {
   return c.mark(a.status)(statusGlyph(a.status));
 }
 
-/** 人を待っているエージェントの、待たせている時間（急ぐ行にだけ数字が残るよう、ほかの状態では出さない）。context が残りわずかなら、代わりにその割合 */
+/** 人を待っているエージェントの、待たせている時間（急ぐ行にだけ数字が残るよう、ほかの状態では出さない） */
 function agentMeta(a: AgentNode, s: Screen) {
-  if (!a.alive || a.resumable) return "";
-  const ctx = contextUsage(a);
-  if (ctx?.tone === "danger") return s.colors.danger(`${ctx.used}%`);
   return isWaiting(a) ? s.colors.status(a.status)(elapsed(a.statusMs, s.nowMs)) : "";
 }
 
@@ -135,9 +132,8 @@ function renderRow(r: BoardRow, row: number, s: Screen, words: string[], width: 
   const selected = row === s.at.row && isSelectable(r);
   const text = rowText(r, row, selected ? s.at.ref : undefined, s, words, width - 1);
   if (selected) return withBackground((s.focused ? strong : dim)("▌") + text, s.focused ? bg.selected : bg.selectedUnfocused);
-  if (isSelectable(r) && r.current) return withBackground(branch("▎") + text, bg.current);
-  // リポジトリの先頭の行に帯を敷き、空行を使わずに区切りを見せる
-  return r.kind === "workspace" || (r.kind === "worktree" && r.repository) ? withBackground(` ${text}`, bg.repository) : ` ${text}`;
+  if (isSelectable(r) && r.current) return branch("▎") + text;
+  return ` ${text}`;
 }
 
 function gauge(percent: number, cells: number, color: Paint, track: Paint) {

@@ -164,10 +164,21 @@ describe("画面", () => {
     expect(show("working").find((l) => l.includes("main"))).not.toContain("3m");
     expect(show("working").at(-1)!.trim()).toBe("作業中 3m");
   });
+  test("context の使用率は、残りわずかでも行には出さず、下の詳細に出す", () => {
+    const lines = renderScreen({ ...screen, rows: board([agent("t1", A, "working", { contextUsedPercentage: 91 })]), at: { row: 0, ref: "t1" } }, { columns: 28, rows: 30 }).lines.map(plain);
+    expect(lines.find((l) => l.includes("main"))).not.toContain("%");
+    expect(lines.at(-1)).toContain("91%");
+  });
+  test("背景を敷くのは選んでいる行だけ。今いる行は左端の線で示す", () => {
+    const { lines } = renderScreen({ ...screen, counts: [] }, { columns: 28, rows: 30 });
+    expect(lines.filter((l) => l.includes(screen.colors.bg.selected)).map((l) => plain(l).slice(0, 2))).toEqual(["▌b"]);
+    const current = lines.find((l) => plain(l).startsWith("▎a"))!;
+    expect(current).not.toContain("\x1b[48;");
+  });
   test("色はテーマから作り、半透明は背景に重ねた色にする", () => {
     const c = boardColors(THEME);
     expect(c.status("blocked")("x")).toBe("\x1b[1;38;2;255;0;0mx\x1b[0m");
-    expect(c.bg.selected).toBe("\x1b[48;2;46;51;0m");
+    expect(c.bg.selected).toBe("\x1b[48;2;27;21;38m");
   });
   test("アイコンはどれも 1 桁で、東アジアの曖昧な幅の文字を使わない", () => {
     const icons = [...Object.values(ICON), ...["blocked", "error", "done", "working", "idle", "?"].map(statusGlyph), ...["nvim", "node", "bun", "git", "zsh"].map(commandIcon)];
