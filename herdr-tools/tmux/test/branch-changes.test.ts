@@ -7,12 +7,16 @@ import { baseToCompare, changeRows, isOpenable, moveToSection, parseStatus, type
 
 const labels = (rows: ChangeRow[]) => rows.map((r) => (r.kind === "heading" ? `[${r.section} ${r.count}]` : r.kind === "file" ? `${r.file.mark} ${r.file.path}` : r.kind === "commit" ? r.commit.subject : r.text));
 
-test("git status を、ステージ済み・未ステージ・未追跡に分ける", () => {
-  expect(parseStatus("MM a.ts\0R  new.ts\0old.ts\0 D gone.ts\0UU both.ts\0AA add.ts\0?? x y.ts\0")).toEqual({
-    staged: [{ mark: "M", path: "a.ts" }, { mark: "R", path: "new.ts", oldPath: "old.ts" }],
-    unstaged: [{ mark: "M", path: "a.ts" }, { mark: "D", path: "gone.ts" }, { mark: "U", path: "both.ts" }, { mark: "U", path: "add.ts" }],
-    untracked: [{ mark: "?", path: "x y.ts" }],
-  });
+test("git status を 1 ファイル 1 件で読み、ステージの具合を持たせる", () => {
+  expect(parseStatus("MM a.ts\0R  new.ts\0old.ts\0 D gone.ts\0AM add.ts\0UU both.ts\0AA two.ts\0?? x y.ts\0")).toEqual([
+    { mark: "M", path: "a.ts", staged: "partly" },
+    { mark: "R", path: "new.ts", oldPath: "old.ts", staged: "yes" },
+    { mark: "D", path: "gone.ts", staged: "no" },
+    { mark: "A", path: "add.ts", staged: "partly" },
+    { mark: "U", path: "both.ts" },
+    { mark: "U", path: "two.ts" },
+    { mark: "?", path: "x y.ts" },
+  ]);
 });
 
 test("ベースブランチ自身にいれば、比べる相手は無い", () => {
@@ -46,15 +50,15 @@ test("本物の git から読み、コミットを開くと変わったファイ
     put("c.ts", "");
     const data = await reader.read(dir);
     expect(data.base).toBe("main");
-    expect(labels(changeRows(data))).toEqual(["[staged 1]", "M a.ts", "[unstaged 1]", "M a.ts", "[untracked 1]", "? c.ts", "[commits 1]", "b を足す"]);
-    expect(data.files.staged[0]).toMatchObject({ add: 1, del: 0 });
+    expect(labels(changeRows(data))).toEqual(["[uncommitted 2]", "M a.ts", "? c.ts", "[commits 1]", "b を足す"]);
+    expect(data.uncommitted[0]).toMatchObject({ add: 2, del: 0, staged: "partly" });
 
     const hash = data.commits[0]!.hash;
     expect(labels(changeRows(data, { hash })).slice(-2)).toEqual(["b を足す", "読み込み中…"]);
     const rows = changeRows(data, { hash, files: await reader.commitFiles(dir, hash) });
     expect(rows.at(-1)).toEqual({ kind: "file", id: `${hash}:b.ts`, source: { kind: "commit", rev: hash }, file: { mark: "A", path: "b.ts", add: 2, del: 0 } });
-    expect(rows.filter(isOpenable).map((r) => (r.kind === "file" ? r.source.kind : r.kind))).toEqual(["staged", "worktree", "worktree", "commit", "commit"]);
-    expect([moveToSection(rows, 1, 1), moveToSection(rows, 8, -1), moveToSection(rows, 7, 1)]).toEqual([3, 7, 7]);
+    expect(rows.filter(isOpenable).map((r) => (r.kind === "file" ? r.source.kind : r.kind))).toEqual(["against", "against", "commit", "commit"]);
+    expect([moveToSection(rows, 1, 1), moveToSection(rows, 5, -1), moveToSection(rows, 4, 1)]).toEqual([4, 4, 4]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

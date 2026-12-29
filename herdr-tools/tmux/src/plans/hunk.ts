@@ -5,8 +5,6 @@ export const HUNK_WINDOW = "hunk";
 /** hunk で開くもの */
 export type HunkSource =
   | { kind: "worktree" }
-  /** ステージ済みの変更（worktree の差分には含まれない） */
-  | { kind: "staged" }
   | { kind: "commit"; rev: string }
   | { kind: "range"; range: string }
   | { kind: "against"; rev: string }
@@ -39,8 +37,6 @@ export function hunkArgs(source: HunkSource) {
   switch (source.kind) {
     case "worktree":
       return ["diff"];
-    case "staged":
-      return ["diff", "--staged"];
     case "commit":
       return ["show", source.rev];
     case "range":

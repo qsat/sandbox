@@ -293,7 +293,7 @@ git -C "$FEAT" -c user.name=t -c user.email=t@example.com commit -q -m "e2e-comm
 echo staged2 > "$FEAT/e2e-index.txt"; git -C "$FEAT" add e2e-index.txt
 ws go "$FEAT" --client "$CLIENT"
 ui_drive "$UI" d wait:e2e-commit G $'\r' wait:e2e-staged.txt $'\e' sleep:0.2 q
-for word in ステージ済み e2e-index.txt 未追跡 e2e-new.txt e2e-commit; do
+for word in "Uncommitted changes" Commits e2e-index.txt e2e-new.txt e2e-commit; do
   check "変更とコミットに $word が出る" "$(out_has "$UI" "$word" && echo 1 || echo 0)" "1"
 done
 check "コミットで Enter を押すと、変わったファイルが並ぶ" "$(out_has "$UI" 'e2e-staged.txt' && echo 1 || echo 0)" "1"

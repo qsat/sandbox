@@ -2,9 +2,7 @@ import { parseNameStatus } from "@herdr-tools/utils/parse-name-status";
 import { parseNumstat } from "@herdr-tools/utils/parse-numstat";
 import type { HunkSource } from "./hunk";
 
-/** ブランチの上にあるもの: ステージ済み・未ステージ・未追跡の変更と、ベースから分かれた後のコミット。読み取りと行の組み立て（I/O なし） */
-export type FileSection = "staged" | "unstaged" | "untracked";
-
+/** ブランチの上にあるもの: 未コミットの変更（ステージ済み・未ステージ・未追跡をまとめたもの）と、ベースから分かれた後のコミット。読み取りと行の組み立て（I/O なし） */
 export interface ChangedFile {
   /** M・A・D・R・C・T・U（衝突）・? */
   mark: string;
@@ -12,6 +10,8 @@ export interface ChangedFile {
   oldPath?: string;
   add?: number;
   del?: number;
+  /** 未コミットの変更だけ: ステージ済みか（partly は、ステージしたあとにさらに変えたもの） */
+  staged?: "yes" | "partly" | "no";
 }
 
 export interface BranchCommit {
@@ -23,14 +23,17 @@ export interface BranchCommit {
 }
 
 export interface BranchChanges {
-  files: Record<FileSection, ChangedFile[]>;
+  uncommitted: ChangedFile[];
   commits: BranchCommit[];
   /** コミットを比べる相手（origin/main など）。ベースブランチ自身にいる・ベースが分からないときは無く、commits は最近の履歴 */
   base?: string;
 }
 
 export const STATUS_ARGS = ["status", "--porcelain=v1", "-z", "--untracked-files=all"];
-export const NUMSTAT_ARGS = { staged: ["diff", "--cached", "--numstat", "-z", "-M"], unstaged: ["diff", "--numstat", "-z", "-M"] };
+/** ステージしたかどうかによらず、HEAD との差の行数 */
+export const NUMSTAT_ARGS = ["diff", "HEAD", "--numstat", "-z", "-M"];
+/** 未コミットの変更を hunk で開くもの。引数の無い `hunk diff` にはステージ済みが出ないので、HEAD と比べる（未追跡も出る） */
+const UNCOMMITTED: HunkSource = { kind: "against", rev: "HEAD" };
 const COMMIT_LIMIT = 50;
 const RECENT_LIMIT = 20;
 
@@ -43,9 +46,9 @@ export function baseToCompare(baseRef: string | undefined, branch: string | null
   return baseRef && baseRef.replace(/^origin\//, "") !== branch ? baseRef : undefined;
 }
 
-/** `git status --porcelain=v1 -z` を 3 つに分ける。ステージしたあとにさらに変えたファイルは、ステージ済みと未ステージの両方に出る */
-export function parseStatus(stdout: string): Record<FileSection, ChangedFile[]> {
-  const files: Record<FileSection, ChangedFile[]> = { staged: [], unstaged: [], untracked: [] };
+/** `git status --porcelain=v1 -z` を読む。1 ファイル 1 件で、未追跡は後ろに来る（git の出す順） */
+export function parseStatus(stdout: string): ChangedFile[] {
+  const files: ChangedFile[] = [];
   const tokens = stdout.split("\0");
   for (let i = 0; i < tokens.length; i++) {
     const token = tokens[i]!;
@@ -53,12 +56,9 @@ export function parseStatus(stdout: string): Record<FileSection, ChangedFile[]> 
     const [x, y, path] = [token[0]!, token[1]!, token.slice(3)];
     // 名前の変更・コピーは「XY 新 NUL 旧 NUL」
     const oldPath = /[RC]/.test(x + y) ? tokens[++i] : undefined;
-    if (x === "?") files.untracked.push({ mark: "?", path });
-    else if (x === "U" || y === "U" || (x === y && /[AD]/.test(x))) files.unstaged.push({ mark: "U", path });
-    else {
-      if (x !== " " && x !== "!") files.staged.push({ mark: x, path, ...(/[RC]/.test(x) ? { oldPath } : {}) });
-      if (y !== " " && y !== "!") files.unstaged.push({ mark: y, path, ...(/[RC]/.test(y) ? { oldPath } : {}) });
-    }
+    if (x === "?") files.push({ mark: "?", path });
+    else if (x === "U" || y === "U" || (x === y && /[AD]/.test(x))) files.push({ mark: "U", path });
+    else files.push({ mark: y === "D" || x === " " ? y : x, path, ...(oldPath ? { oldPath } : {}), staged: x === " " ? "no" : y === " " ? "yes" : "partly" });
   }
   return files;
 }
@@ -91,7 +91,7 @@ export function parseCommits(stdout: string): BranchCommit[] {
 }
 
 export type ChangeRow =
-  | { kind: "heading"; section: FileSection | "commits"; count: number; base?: string }
+  | { kind: "heading"; section: "uncommitted" | "commits"; count: number; base?: string }
   /** source は、このファイルが載っている差分（hunk で開くもの） */
   | { kind: "file"; id: string; source: HunkSource; file: ChangedFile }
   | { kind: "commit"; id: string; commit: BranchCommit }
@@ -111,20 +111,16 @@ function fileRows(owner: string, source: HunkSource, files: ChangedFile[]): Chan
   return [...files.slice(0, FILE_LIMIT).map((file) => ({ kind: "file" as const, id: `${owner}:${file.path}`, source, file })), ...(rest > 0 ? [{ kind: "note" as const, text: `ほか ${rest} 件` }] : [])];
 }
 
-/** 変更の無い節は出さない。コミットの節は、ブランチにまだ無いことが分かるよう 0 でも出す。開いているコミットの下に、変わったファイルを並べる */
+/** 未コミットの変更が無ければ、その節は出さない。コミットの節は、ブランチにまだ無いことが分かるよう 0 でも出す。開いているコミットの下に、変わったファイルを並べる */
 export function changeRows(c: BranchChanges, open?: OpenCommit): ChangeRow[] {
-  const sections = (["staged", "unstaged", "untracked"] as const).flatMap((section): ChangeRow[] => {
-    const files = c.files[section];
-    if (files.length === 0) return [];
-    return [{ kind: "heading", section, count: files.length }, ...fileRows(section, { kind: section === "staged" ? "staged" : "worktree" }, files)];
-  });
+  const uncommitted: ChangeRow[] = c.uncommitted.length > 0 ? [{ kind: "heading", section: "uncommitted", count: c.uncommitted.length }, ...fileRows("uncommitted", UNCOMMITTED, c.uncommitted)] : [];
   const commits = c.commits.flatMap((commit): ChangeRow[] => {
     const row = { kind: "commit" as const, id: commit.hash, commit };
     if (open?.hash !== commit.hash) return [row];
     const files = open.files ?? [];
     return [row, ...(files.length > 0 ? fileRows(commit.hash, { kind: "commit", rev: commit.hash }, files) : [{ kind: "note" as const, text: open.files ? "変更されたファイルはありません" : "読み込み中…" }])];
   });
-  return [...sections, { kind: "heading", section: "commits", count: c.commits.length, base: c.base }, ...commits];
+  return [...uncommitted, { kind: "heading", section: "commits", count: c.commits.length, base: c.base }, ...commits];
 }
 
 export type OpenableChange = Extract<ChangeRow, { id: string }>;

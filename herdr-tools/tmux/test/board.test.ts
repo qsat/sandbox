@@ -127,7 +127,7 @@ describe("画面", () => {
   const screen: Screen = { colors: boardColors(THEME), rows, at: { row: 1, ref: "t3" }, top: 0, query: "", filtering: false, focused: true, resident: true, all: false, expanded: false, help: false, loaded: true, counts: [{ status: "blocked", count: 1 }], usage: { fiveHour: { usedPercentage: 42, resetsAtEpochSec: 9000 } }, preview: ["\x1b[31m会話"], nowMs: 0 };
   const plain = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "");
 
-  const changed: BranchChanges = { base: "origin/main", files: { staged: [{ mark: "M", path: "src/とても長いフォルダー/a.ts", add: 1200, del: 34 }], unstaged: [], untracked: [{ mark: "?", path: "b.ts" }] }, commits: [{ hash: "h1", short: "h1", author: "a", timeSec: 0, subject: "ログイン画面を直す".repeat(5) }] };
+  const changed: BranchChanges = { base: "origin/main", uncommitted: [{ mark: "M", path: "src/とても長いフォルダー/a.ts", add: 1200, del: 34, staged: "partly" }, { mark: "?", path: "b.ts" }], commits: [{ hash: "h1", short: "h1", author: "a", timeSec: 0, subject: "ログイン画面を直す".repeat(5) }] };
   const CHANGES: ChangesScreen = { path: A, repository: "api", branch: "feat", data: changed, rows: changeRows(changed, { hash: "h1", files: [{ mark: "D", path: "x/c.ts", del: 3 }] }), sel: 1, top: 0 };
 
   test("どの大きさ・状態でも、行数と幅が画面ちょうどになる（はみ出すと表示が崩れる）", () => {

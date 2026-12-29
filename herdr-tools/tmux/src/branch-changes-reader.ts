@@ -8,19 +8,17 @@ export class BranchChangesReader {
 
   async read(worktree: string): Promise<BranchChanges> {
     const read = (args: string[]) => this.git.read(worktree, args);
-    const [status, staged, unstaged, branch, baseRef] = await Promise.all([
+    const [status, amounts, branch, baseRef] = await Promise.all([
       read(STATUS_ARGS),
-      read(NUMSTAT_ARGS.staged),
-      read(NUMSTAT_ARGS.unstaged),
+      read(NUMSTAT_ARGS),
       read(["symbolic-ref", "--quiet", "--short", "HEAD"]),
       this.baseRef(worktree),
     ]);
     if (status.code !== 0) throw new Error(status.stderr.trim() || `git status: exit ${status.code}`);
-    const files = parseStatus(status.stdout);
     const base = baseToCompare(baseRef, branch.stdout.trim() || null);
     const log = await read(logArgs(base)); // まだコミットが無ければ失敗するので、0 件とみなす
     return {
-      files: { ...files, staged: withAmounts(files.staged, staged.stdout), unstaged: withAmounts(files.unstaged, unstaged.stdout) },
+      uncommitted: withAmounts(parseStatus(status.stdout), amounts.code === 0 ? amounts.stdout : ""),
       commits: log.code === 0 ? parseCommits(log.stdout) : [],
       base,
     };

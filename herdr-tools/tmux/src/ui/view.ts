@@ -3,7 +3,7 @@ import { usageSegments } from "@herdr-tools/utils/usage-segments";
 import { worktreeDisplayName } from "@herdr-tools/utils/worktree-display-name";
 import type { AgentNode, ClaudeUsage } from "@herdr-tools/ws-core";
 import { agentAt, agentTitle, cursorAt, filterWords, isSelectable, isWaiting, scrollTo, type BoardRow, type countByStatus, type Cursor } from "./board";
-import { isOpenable, type BranchChanges, type ChangeRow, type FileSection, type OpenCommit } from "../plans/branch-changes";
+import { isOpenable, type BranchChanges, type ChangeRow, type OpenCommit } from "../plans/branch-changes";
 import type { BoardPaints, Paint } from "./colors";
 import { commandIcon, ICON, statusGlyph } from "./icons";
 import { pad, spread, truncate, visibleWidth, withBackground, wrap } from "./screen";
@@ -197,7 +197,8 @@ function agentStatusPaint(a: AgentNode, c: BoardPaints): Paint {
 
 const tailOf = (path: string, width: number) => (path.length > width ? `${ICON.ellipsis}${path.slice(-(width - 1))}` : path);
 
-const SECTION: Record<FileSection | "commits", string> = { staged: "ステージ済み", unstaged: "未ステージ", untracked: "未追跡", commits: "コミット" };
+const SECTION = { uncommitted: "Uncommitted changes", commits: "Commits" };
+const STAGED = { yes: "ステージ済み", partly: "一部ステージ済み", no: "" };
 const MARK_WORD: Record<string, string> = { M: "変更", A: "追加", D: "削除", R: "名前の変更", C: "コピー", T: "種類の変更", U: "衝突", "?": "未追跡" };
 
 function markPaint(mark: string, c: BoardPaints): Paint {
@@ -212,7 +213,7 @@ function changeRowText(r: ChangeRow, s: Screen, width: number) {
   const c = s.colors;
   switch (r.kind) {
     case "heading":
-      return spread(c.strong(SECTION[r.section]) + (r.base ? c.dim(` ${r.base}から`) : ""), c.dim(`${r.count}`), width);
+      return spread(c.strong(SECTION[r.section]) + (r.base ? c.dim(` since ${r.base}`) : ""), c.dim(`${r.count}`), width);
     case "note":
       return pad(c.dim(`   ${r.text}`), width);
     case "file": {
@@ -242,7 +243,7 @@ function changeLines(s: Screen, v: ChangesScreen, width: number, height: number)
 function changeBrief(s: Screen, v: ChangesScreen, width: number) {
   const c = s.colors;
   const r = v.rows[v.sel];
-  if (r?.kind === "file") return [c.strong(tailOf(r.file.path, width)), joined(markPaint(r.file.mark, c)(MARK_WORD[r.file.mark] ?? r.file.mark), amount(r.file, c), r.file.oldPath ? c.dim(`← ${r.file.oldPath}`) : "")];
+  if (r?.kind === "file") return [c.strong(tailOf(r.file.path, width)), joined(markPaint(r.file.mark, c)(MARK_WORD[r.file.mark] ?? r.file.mark), amount(r.file, c), c.muted(STAGED[r.file.staged ?? "no"]), r.file.oldPath ? c.dim(`← ${r.file.oldPath}`) : "")];
   if (r?.kind === "commit") return [c.strong(truncate(r.commit.subject, width)), joined(c.accent(r.commit.short), c.dim(elapsed(r.commit.timeSec * 1000, s.nowMs)), c.muted(r.commit.author))];
   return ["", ""];
 }
