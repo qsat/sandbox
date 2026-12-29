@@ -158,6 +158,12 @@ describe("画面", () => {
     const lines = renderScreen({ ...screen, rows: board([agent("t1", A, "blocked", { title: "ログイン", message: "許可しますか" })]), at: { row: 0, ref: "t1" } }, { columns: 28, rows: 30 }).lines.map(plain);
     expect(lines.slice(-2).map((l) => l.trim())).toEqual(["ログイン", "入力待ち 許可しますか"]);
   });
+  test("時間は、人を待っているエージェントの行にだけ出す。ほかは下の詳細に出す", () => {
+    const show = (status: AgentRecord["status"]) => renderScreen({ ...screen, rows: board([agent("t1", A, status, { statusMs: 0 })]), at: { row: 0, ref: "t1" }, nowMs: 180_000 }, { columns: 28, rows: 30 }).lines.map(plain);
+    expect(show("blocked").find((l) => l.includes("main"))).toContain("3m");
+    expect(show("working").find((l) => l.includes("main"))).not.toContain("3m");
+    expect(show("working").at(-1)!.trim()).toBe("作業中 3m");
+  });
   test("色はテーマから作り、半透明は背景に重ねた色にする", () => {
     const c = boardColors(THEME);
     expect(c.status("blocked")("x")).toBe("\x1b[1;38;2;255;0;0mx\x1b[0m");

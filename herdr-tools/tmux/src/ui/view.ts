@@ -80,12 +80,12 @@ function agentMark(a: AgentNode, c: BoardPaints) {
   return c.mark(a.status)(statusGlyph(a.status));
 }
 
-/** 状態が変わってからの時間。context が残りわずかなら、代わりにその割合 */
+/** 人を待っているエージェントの、待たせている時間（急ぐ行にだけ数字が残るよう、ほかの状態では出さない）。context が残りわずかなら、代わりにその割合 */
 function agentMeta(a: AgentNode, s: Screen) {
   if (!a.alive || a.resumable) return "";
   const ctx = contextUsage(a);
   if (ctx?.tone === "danger") return s.colors.danger(`${ctx.used}%`);
-  return (isWaiting(a) ? s.colors.status(a.status) : s.colors.dim)(elapsed(a.statusMs, s.nowMs));
+  return isWaiting(a) ? s.colors.status(a.status)(elapsed(a.statusMs, s.nowMs)) : "";
 }
 
 /** worktree の行の右側: エージェントの印と、指している（指していなければいちばん急ぐ）エージェントの時間。印と時間の桁は、どの行でもそろえる */
@@ -171,7 +171,7 @@ function briefLines(s: Screen, width: number) {
   if (a) {
     const ctx = contextUsage(a);
     const reason = a.alive ? (a.message?.replace(/\s+/g, " ") ?? a.blockedReason ?? "") : "";
-    return [c.strong(truncate(agentTitle(a), width)), joined(agentStatusPaint(a, c)(statusWord(a)), ctx && ctx.tone !== "muted" ? c.tone[ctx.tone](`${ctx.used}%`) : "", a.resumable ? c.muted("R で再開") : c.muted(reason))];
+    return [c.strong(truncate(agentTitle(a), width)), joined(agentStatusPaint(a, c)(statusWord(a)), a.alive && !a.resumable && !isWaiting(a) ? c.dim(elapsed(a.statusMs, s.nowMs)) : "", ctx && ctx.tone !== "muted" ? c.tone[ctx.tone](`${ctx.used}%`) : "", a.resumable ? c.muted("R で再開") : c.muted(reason))];
   }
   if (r.kind === "pane") return [c.strong(r.command), c.dim(`tmux のペイン ${r.ref}`)];
   return [c.strong(truncate(worktreeDisplayName(r.worktree), width)), c.dim(tailOf(r.worktree.path, width))];

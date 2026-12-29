@@ -16,7 +16,7 @@ export const ICON = {
  * 状態の印。utils の statusIcon（▲ ● ○ ✔）は、日本語のフォント（RoundedMgen+ など）では全角の字形で、
  * 1 桁のマスからはみ出して隣の文字に重なるので、半角の字形しか無い Nerd Font のものを使う
  */
-const STATUS: Record<string, string> = { blocked: "\uf0f3", error: "\uf057", done: "\uf058", working: "\uf111", idle: "\uf10c" };
+const STATUS: Record<string, string> = { blocked: "\uf0f3", error: "\uf057", done: "\uf058", working: "\uf252", idle: "\uf10c" };
 
 export function statusGlyph(status: string) {
   return STATUS[status] ?? "\uf059";
