@@ -54,7 +54,7 @@ test("本物の git から読み、コミットを開くと変わったファイ
     expect(data.uncommitted[0]).toMatchObject({ add: 2, del: 0, staged: "partly" });
 
     const hash = data.commits[0]!.hash;
-    expect(labels(changeRows(data, { hash })).slice(-2)).toEqual(["b を足す", "読み込み中…"]);
+    expect(labels(changeRows(data, { hash })).slice(-2)).toEqual(["b を足す", "Loading…"]);
     const rows = changeRows(data, { hash, files: await reader.commitFiles(dir, hash) });
     expect(rows.at(-1)).toEqual({ kind: "file", id: `${hash}:b.ts`, source: { kind: "commit", rev: hash }, file: { mark: "A", path: "b.ts", add: 2, del: 0 } });
     expect(rows.filter(isOpenable).map((r) => (r.kind === "file" ? r.source.kind : r.kind))).toEqual(["against", "against", "commit", "commit"]);

@@ -108,7 +108,7 @@ export interface OpenCommit {
 
 function fileRows(owner: string, source: HunkSource, files: ChangedFile[]): ChangeRow[] {
   const rest = files.length - FILE_LIMIT;
-  return [...files.slice(0, FILE_LIMIT).map((file) => ({ kind: "file" as const, id: `${owner}:${file.path}`, source, file })), ...(rest > 0 ? [{ kind: "note" as const, text: `ほか ${rest} 件` }] : [])];
+  return [...files.slice(0, FILE_LIMIT).map((file) => ({ kind: "file" as const, id: `${owner}:${file.path}`, source, file })), ...(rest > 0 ? [{ kind: "note" as const, text: `${rest} more` }] : [])];
 }
 
 /** 未コミットの変更が無ければ、その節は出さない。コミットの節は、ブランチにまだ無いことが分かるよう 0 でも出す。開いているコミットの下に、変わったファイルを並べる */
@@ -118,7 +118,7 @@ export function changeRows(c: BranchChanges, open?: OpenCommit): ChangeRow[] {
     const row = { kind: "commit" as const, id: commit.hash, commit };
     if (open?.hash !== commit.hash) return [row];
     const files = open.files ?? [];
-    return [row, ...(files.length > 0 ? fileRows(commit.hash, { kind: "commit", rev: commit.hash }, files) : [{ kind: "note" as const, text: open.files ? "変更されたファイルはありません" : "読み込み中…" }])];
+    return [row, ...(files.length > 0 ? fileRows(commit.hash, { kind: "commit", rev: commit.hash }, files) : [{ kind: "note" as const, text: open.files ? "No changed files" : "Loading…" }])];
   });
   return [...uncommitted, { kind: "heading", section: "commits", count: c.commits.length, base: c.base }, ...commits];
 }

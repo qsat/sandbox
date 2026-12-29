@@ -357,9 +357,9 @@ check "閉じる前は api のセッションがある" "$(has_session api)" "ye
 # 並びは木の順で固定なので、先頭の行は本体（main）の worktree
 ui_drive "$UI" gxn sleep:1 q
 check "一覧で x のあと y 以外を押すと閉じない" "$(has_session api)" "yes"
-ui_drive "$UI" gxy 'wait:閉じました: api' q
+ui_drive "$UI" gxy 'wait:Closed: api' q
 check "一覧で x → y で閉じる" "$(has_session api)" "no"
-check "閉じたことを一覧に出す" "$(out_has "$UI" '閉じました: api' && echo 1 || echo 0)" "1"
+check "閉じたことを一覧に出す" "$(out_has "$UI" 'Closed: api' && echo 1 || echo 0)" "1"
 check "セッションが無ければ何もしない" "$(ws close "$API")" "skip $API: no-session"
 ws go "$API" --client "$CLIENT"
 check "ws close で worktree のセッションを閉じる" "$(ws close "$FEAT")" "closed api=feat-auth"
@@ -372,9 +372,9 @@ BEFORE="$(terminal_count)"
 # 絞り込みを Esc で解いても、選んだ行はそのまま残る
 ui_drive "$UI" /api-feat-auth $'\e' sleep:0.2 sn sleep:1 q
 check "一覧で s のあと y 以外を押すと止めない" "$(terminal_count)" "$BEFORE"
-ui_drive "$UI" /api-feat-auth $'\e' sleep:0.2 sy 'wait:停止しました' q
+ui_drive "$UI" /api-feat-auth $'\e' sleep:0.2 sy 'wait:Stopped' q
 check "一覧で s → y で止めて herdr-core から消す" "$(terminal_count)" "$((BEFORE - 1))"
-check "止めたことを一覧に出す" "$(out_has "$UI" '停止しました' && echo 1 || echo 0)" "1"
+check "止めたことを一覧に出す" "$(out_has "$UI" 'Stopped' && echo 1 || echo 0)" "1"
 
 echo "new --here（今のペインで会話する）"
 HERE_PANE="$(t new-window -d -P -F '#{pane_id}' -t '=api:' -c "$FEAT")"

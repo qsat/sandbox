@@ -132,7 +132,7 @@ describe("画面", () => {
   const CHANGES: ChangesScreen = { path: A, repository: "api", branch: "feat", data: changed, rows: changeRows(changed, { hash: "h1", files: [{ mark: "D", path: "x/c.ts", del: 3 }] }), sel: 1, top: 0 };
 
   test("どの大きさ・状態でも、行数と幅が画面ちょうどになる（はみ出すと表示が崩れる）", () => {
-    const states: Partial<Screen>[] = [{}, { expanded: true }, { help: true }, { filtering: true, query: "ログイン" }, { confirm: "とても長い質問".repeat(10) }, { message: { text: "とても長い失敗の理由".repeat(10), error: true } }, { message: { text: "済" } }, { rows: detailed, at: { row: 1, ref: "t1" } }, { rows: board(Array.from({ length: 9 }, (_, i) => agent(`t${i}`, A, "idle"))), at: { row: 0, ref: "t8" } }, { rows: [], at: { row: 0 } }, { changes: CHANGES }, { changes: CHANGES, help: true }, { changes: { ...CHANGES, data: undefined, rows: [] } }];
+    const states: Partial<Screen>[] = [{}, { expanded: true }, { help: true }, { filtering: true, query: "ログイン" }, { confirm: "とても長い質問".repeat(10) }, { message: { text: "とても長い失敗の理由".repeat(10), error: true } }, { message: { text: "済" } }, { rows: detailed, at: { row: 1, ref: "t1" } }, { rows: board(Array.from({ length: 9 }, (_, i) => agent(`t${i}`, A, "idle"))), at: { row: 0, ref: "t8" } }, { rows: [], at: { row: 0 } }, { changes: CHANGES }, { changes: CHANGES, help: true }, { pullRequest: { kind: "found", pr: { number: 123456, title: "長い題名".repeat(20), state: "changes", ci: "running" } } }, { changes: CHANGES, pullRequest: { kind: "none" } }, { changes: { ...CHANGES, data: undefined, rows: [] } }];
     for (const columns of [20, 28, 42, 99, 100, 160])
       for (const r of [8, 11, 12, 50])
         for (const st of states) {
@@ -161,18 +161,27 @@ describe("画面", () => {
   });
   test("下の 2 行に、指しているエージェントの作業と状態を出す", () => {
     const lines = renderScreen({ ...screen, rows: board([agent("t1", A, "blocked", { title: "ログイン", message: "許可しますか" })]), at: { row: 0, ref: "t1" } }, { columns: 28, rows: 30 }).lines.map(plain);
-    expect(lines.slice(-2).map((l) => l.trim())).toEqual(["ログイン", "Waiting 許可しますか"]);
+    expect(lines.slice(-3).map((l) => l.trim())).toEqual(["ログイン", "Waiting 許可しますか", ""]);
+  });
+  test("その下に、worktree のプルリクエストを出す。worktree 自身を選んでいれば題名も出す", () => {
+    const show = (pullRequest: Screen["pullRequest"], at: Screen["at"] = { row: 0, ref: "t1" }, columns = 28) => renderScreen({ ...screen, rows: board([agent("t1", A, "idle")]), at, pullRequest }, { columns, rows: 30 }).lines.map(plain);
+    const pr = { number: 1234, title: "ログインを直す", state: "changes", ci: "failed" } as const;
+    expect(show({ kind: "found", pr }).at(-1)!.trim()).toBe(`${ICON.pullRequest}  #1234 Needs fix CI ${statusGlyph("error")}`);
+    expect(show({ kind: "found", pr: { ...pr, state: "merged" } }).at(-1)!.trim()).toBe(`${ICON.pullRequest}  #1234 Merged`);
+    expect([show({ kind: "none" }), show({ kind: "unavailable" })].map((l) => l.at(-1)!.trim().slice(3))).toEqual(["No PR", "PR unavailable"]);
+    expect(show({ kind: "found", pr }, { row: 0, ref: A }).at(-2)!.trim()).toBe("ログインを直す");
+    expect(show({ kind: "found", pr }, undefined, 120).join("")).toContain("ログインを直す");
   });
   test("時間は、人を待っているエージェントの行にだけ出す。ほかは下の詳細に出す", () => {
     const show = (status: AgentRecord["status"]) => renderScreen({ ...screen, rows: board([agent("t1", A, status, { statusMs: 0 })]), at: { row: 0, ref: "t1" }, nowMs: 180_000 }, { columns: 28, rows: 30 }).lines.map(plain);
     expect(show("blocked").find((l) => l.includes("main"))).toContain("3m");
     expect(show("working").find((l) => l.includes("main"))).not.toContain("3m");
-    expect(show("working").at(-1)!.trim()).toBe("Working 3m");
+    expect(show("working").at(-2)!.trim()).toBe("Working 3m");
   });
   test("context の使用率は、残りわずかでも行には出さず、下の詳細に出す", () => {
     const lines = renderScreen({ ...screen, rows: board([agent("t1", A, "working", { contextUsedPercentage: 91 })]), at: { row: 0, ref: "t1" } }, { columns: 28, rows: 30 }).lines.map(plain);
     expect(lines.find((l) => l.includes("main"))).not.toContain("%");
-    expect(lines.at(-1)).toContain("91%");
+    expect(lines.at(-2)).toContain("91%");
   });
   test("背景を敷くのは選んでいる行だけ。今いる行は左端の線で示す", () => {
     const { lines } = renderScreen({ ...screen, counts: [] }, { columns: 28, rows: 30 });

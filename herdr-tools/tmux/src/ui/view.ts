@@ -4,6 +4,7 @@ import { worktreeDisplayName } from "@herdr-tools/utils/worktree-display-name";
 import type { AgentNode, ClaudeUsage } from "@herdr-tools/ws-core";
 import { agentAt, agentTitle, cursorAt, filterWords, isSelectable, isWaiting, scrollTo, type BoardRow, type countByStatus, type Cursor } from "./board";
 import { isOpenable, type BranchChanges, type ChangeRow, type OpenCommit } from "../plans/branch-changes";
+import type { PullRequestLookup, PullRequestSummary } from "../plans/pull-request";
 import type { BoardPaints, Paint } from "./colors";
 import { commandIcon, ICON, statusGlyph } from "./icons";
 import { pad, spread, truncate, visibleWidth, withBackground, wrap } from "./screen";
@@ -14,7 +15,7 @@ const RESET = "\x1b[0m";
 /** これより広ければ、右に詳細と会話のプレビューを出す */
 const WIDE = 100;
 /** 狭いときに下に出す詳細の行数（区切りを除く）。行ごとに変わると一覧が上下に揺れるので固定する */
-const DETAIL_HEIGHT = 2;
+const DETAIL_HEIGHT = 3;
 const DETAIL_MIN_ROWS = 12;
 /** worktree の行に並べるエージェントの印の数。これを超えたら、選んでいるものが見える範囲だけを出す */
 const MAX_MARKS = 5;
@@ -32,6 +33,8 @@ export interface Screen {
   all: boolean;
   expanded: boolean;
   help: boolean;
+  /** 選んでいる worktree のブランチのプルリクエスト。まだ調べていない・プルリクエストを出すブランチでないなら undefined */
+  pullRequest?: PullRequestLookup;
   /** あれば、一覧の代わりに worktree の変更とコミットを出す */
   changes?: ChangesScreen;
   loaded: boolean;
@@ -130,7 +133,7 @@ function rowText(r: BoardRow, row: number, ref: string | undefined, s: Screen, w
       const icon = `${(r.hasSession ? c.branch : c.dim)(ICON.branch)} `;
       const name = `${ref === r.ref && r.agents.length > 0 ? withBackground(icon, c.bg.stop) : icon} ${highlight(worktreeDisplayName(r.worktree), words, color, c.matched)}`;
       const label = r.repository ? `${repositoryLabel(r.repository.workspace.name, words, c)} ${name}` : ` ${name}`;
-      const right = (hidden: number) => joined(r.worktree.exists ? "" : c.danger("消失"), hiddenCount(hidden), agentMarks(r, ref, s.rows, row, s));
+      const right = (hidden: number) => joined(r.worktree.exists ? "" : c.danger("missing"), hiddenCount(hidden), agentMarks(r, ref, s.rows, row, s));
       // 使っていない worktree の数より、名前が読めることを優先する
       const withHidden = right(r.repository?.hidden ?? 0);
       return spread(label, visibleWidth(label) + visibleWidth(withHidden) + 1 <= width ? withHidden : right(0), width);
@@ -164,10 +167,10 @@ function headerLines(s: Screen, width: number) {
   const counts = s.counts.map((n) => c.status(n.status)(`${statusGlyph(n.status)} ${n.count}`)).join(" ");
   const segments = usageSegments(s.usage, Math.floor(s.nowMs / 1000)).map((u) => {
     const used = c.tone[u.tone](`${u.used}%`);
-    const label = c.dim(u.windowName.startsWith("5") ? "5h" : "週");
+    const label = c.dim(u.windowName.startsWith("5") ? "5h" : "7d");
     return { bare: used, short: `${label} ${used}`, full: `${label} ${gauge(u.used, 5, c.tone[u.tone], c.rule)} ${used} ${c.dim(u.timeLeft.replace(/^0d /, ""))}` };
   });
-  const left = ` ${counts || c.strong("Agents")}${s.all ? c.dim(" 全部") : ""}`;
+  const left = ` ${counts || c.strong("Agents")}${s.all ? c.dim(" all") : ""}`;
   const candidates = [segments.map((u) => u.full).join("  "), segments.map((u) => u.short).join(" "), segments.map((u) => u.bare).join(" ")];
   const usage = candidates.find((text) => visibleWidth(left) + visibleWidth(text) + 1 <= width) ?? "";
   if (s.changes) return [spread(left, usage, width)];
@@ -176,7 +179,29 @@ function headerLines(s: Screen, width: number) {
   return [spread(left, usage, width), ...filter];
 }
 
-/** 狭いときの詳細。1 行目に何の作業か、2 行目に状態と理由 */
+const PR_STATE: Record<PullRequestSummary["state"], [word: string, paint: (c: BoardPaints) => Paint]> = {
+  open: ["Open", (c) => c.added],
+  approved: ["Approved", (c) => c.added],
+  changes: ["Needs fix", (c) => c.danger],
+  draft: ["Draft", (c) => c.muted],
+  merged: ["Merged", (c) => c.repository],
+  closed: ["Closed", (c) => c.danger],
+};
+const CI_STATUS = { failed: "error", running: "working", passed: "done" };
+
+function pullRequestLine(s: Screen) {
+  const c = s.colors;
+  const found = s.pullRequest;
+  if (!found) return "";
+  if (found.kind !== "found") return c.dim(`${ICON.pullRequest}  ${found.kind === "none" ? "No PR" : "PR unavailable"}`);
+  const { number, state, ci } = found.pr;
+  const [word, paint] = PR_STATE[state];
+  const ciPaint = { failed: c.danger, running: c.status("working"), passed: c.added };
+  // 終わったものの CI は、もう見ることが無いので出さない
+  return joined(paint(c)(`${ICON.pullRequest}  #${number} ${word}`), ci && state !== "merged" && state !== "closed" ? `${c.muted("CI")} ${ciPaint[ci](statusGlyph(CI_STATUS[ci]))}` : "");
+}
+
+/** 狭いときの詳細。1 行目に何の作業か、2 行目に状態と理由（この下に、プルリクエストの行が続く） */
 function briefLines(s: Screen, width: number) {
   const c = s.colors;
   const r = s.rows[s.at.row];
@@ -188,7 +213,7 @@ function briefLines(s: Screen, width: number) {
     return [c.strong(truncate(agentTitle(a), width)), joined(agentStatusPaint(a, c)(statusWord(a)), a.alive && !a.resumable && !isWaiting(a) ? c.dim(elapsed(a.statusMs, s.nowMs)) : "", ctx && ctx.tone !== "muted" ? c.tone[ctx.tone](`${ctx.used}%`) : "", a.resumable ? c.muted("R to resume") : c.muted(reason))];
   }
   if (r.kind === "pane") return [c.strong(r.command), c.dim(`tmux pane ${r.ref}`)];
-  return [c.strong(truncate(worktreeDisplayName(r.worktree), width)), c.dim(tailOf(r.worktree.path, width))];
+  return [c.strong(truncate(worktreeDisplayName(r.worktree), width)), s.pullRequest?.kind === "found" ? c.text(truncate(s.pullRequest.pr.title, width)) : c.dim(tailOf(r.worktree.path, width))];
 }
 
 function agentStatusPaint(a: AgentNode, c: BoardPaints): Paint {
@@ -235,7 +260,7 @@ function changeLines(s: Screen, v: ChangesScreen, width: number, height: number)
     const text = changeRowText(r, s, width - 1);
     return top + i === v.sel && isOpenable(r) ? withBackground((s.focused ? c.strong : c.dim)("▌") + text, s.focused ? c.bg.selected : c.bg.selectedUnfocused) : ` ${text}`;
   });
-  if (!v.data) lines.push(pad(c.dim(" 読み込み中…"), width));
+  if (!v.data) lines.push(pad(c.dim(" Loading…"), width));
   while (lines.length < height - 1) lines.push(pad("", width));
   return { lines: [title, ...lines], top };
 }
@@ -264,7 +289,8 @@ function detailLines(s: Screen, width: number, height: number) {
       if (a.message) lines.push(...wrap(a.message.replace(/\s+/g, " "), width, 1).map(c.text));
     } else if (r.kind === "pane") lines.push(c.strong(r.command), c.dim(`tmux pane ${r.ref}`));
     else lines.push(c.dim(`${wt.agents.length ? `${wt.agents.length} agent${wt.agents.length > 1 ? "s" : ""}` : "No agents (n to start)"}  ${r.kind === "worktree" && r.hasSession ? "tmux session" : "no tmux session"}`));
-    lines.push(`${c.branch(ICON.branch)}  ${c.branch(truncate(worktreeDisplayName(wt), width - 3))}`, c.dim(tailOf(wt.path, width)));
+    lines.push(`${c.branch(ICON.branch)}  ${c.branch(truncate(worktreeDisplayName(wt), width - 3))}`, c.dim(tailOf(wt.path, width)), pullRequestLine(s));
+    if (s.pullRequest?.kind === "found") lines.push(c.text(truncate(s.pullRequest.pr.title, width)));
   }
   return Array.from({ length: height }, (_, i) => pad(lines[i] ?? "", width));
 }
@@ -328,7 +354,7 @@ function listLines(s: Screen, width: number, height: number) {
   const top = scrollTo(s.top, s.at.row, s.rows.length, height);
   const words = filterWords(s.query);
   const lines = s.rows.slice(top, top + height).map((r, i) => renderRow(r, top + i, s, words, width));
-  if (s.rows.length === 0) lines.push(pad(s.colors.dim(!s.loaded ? " 読み込み中…" : s.query ? " 当てはまる行がありません" : " まだありません（a で全部）"), width));
+  if (s.rows.length === 0) lines.push(pad(s.colors.dim(!s.loaded ? " Loading…" : s.query ? " No matches" : " Nothing yet (a: show all)"), width));
   while (lines.length < height) lines.push(pad("", width));
   return { lines, top };
 }
@@ -339,17 +365,17 @@ export function renderScreen(s: Screen, size: Size) {
   const wide = isWide(size);
   const width = wide ? Math.max(40, Math.min(56, Math.floor(size.columns * 0.36))) : size.columns - 1; // 狭いときの右の 1 桁は、境界線を消している設定でも隣のペインとくっつかないための余白
   const header = headerLines(s, width);
-  const brief = !wide && size.rows >= DETAIL_MIN_ROWS && !s.help ? [`${rule("─".repeat(width - 3))} ${s.colors.dim("?")} `, ...(s.changes ? changeBrief(s, s.changes, width - 1) : briefLines(s, width - 1)).map((l) => pad(` ${l}`, width))] : [];
+  const brief = !wide && size.rows >= DETAIL_MIN_ROWS && !s.help ? [`${rule("─".repeat(width - 3))} ${s.colors.dim("?")} `, ...[...(s.changes ? changeBrief(s, s.changes, width - 1) : briefLines(s, width - 1)), pullRequestLine(s)].map((l) => pad(` ${l}`, width))] : [];
   const body = Math.max(1, size.rows - header.length - brief.length);
   const list = s.help ? { lines: helpLines(s, width, body), top: s.top } : s.changes ? changeLines(s, s.changes, width, body) : listLines(s, width, body);
   const left = [...header, ...list.lines, ...brief].slice(0, size.rows);
   const notice = noticeLines(s, width);
-  // 詳細の 2 行のうち、上から重ねる。詳細を出していなければ、いちばん下に重ねる
+  // 詳細の行のうち、上から重ねる。詳細を出していなければ、いちばん下に重ねる
   left.splice(left.length - (brief.length ? DETAIL_HEIGHT : notice.length), notice.length, ...notice);
   if (!wide) return { lines: left.map((l) => `${l} `), top: list.top, pageSize: body };
 
   const rightWidth = size.columns - width - 3;
-  const info = s.changes ? [...changeBrief(s, s.changes, rightWidth), "", "", "", ""].map((l) => pad(l, rightWidth)) : detailLines(s, rightWidth, 6);
+  const info = s.changes ? [...changeBrief(s, s.changes, rightWidth), pullRequestLine(s), "", "", "", "", ""].map((l) => pad(l, rightWidth)) : detailLines(s, rightWidth, 8);
   const previewHeight = Math.max(0, size.rows - info.length - 2);
   const tail = (s.changes ? [] : s.preview).slice(-previewHeight);
   const right = [pad("", rightWidth), ...info, rule("─".repeat(rightWidth)), ...Array.from({ length: previewHeight }, (_, i) => pad(tail[i] ?? "", rightWidth) + RESET)];

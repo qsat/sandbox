@@ -4,6 +4,7 @@
  */
 export const ICON = {
   branch: "\ue0a0",
+  pullRequest: "\uf407",
   resume: "\uf01e",
   search: "\uf002",
   terminal: "\uf489",

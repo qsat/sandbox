@@ -6,6 +6,7 @@ import { basename } from "@herdr-tools/utils/basename";
 import type { TmuxNavigator } from "../navigator";
 import { agentAt, boardRows, countByStatus, currentCursor, cursorAt, initialCursor, isSelectable, moveAmong, moveBy, moveInRow, moveToWaiting, moveToWorkspace, reselect, type Cursor } from "./board";
 import { changeRows, isOpenable, moveToSection, type ChangeRow, type OpenCommit } from "../plans/branch-changes";
+import type { PullRequestLookup } from "../plans/pull-request";
 import { worktreeDisplayName } from "@herdr-tools/utils/worktree-display-name";
 import { boardColors, type AppTheme } from "./colors";
 import { actionOf, isPrintable, splitKeys, type Action } from "./keys";
@@ -22,6 +23,10 @@ const SYNC_OFF = `${ESC}[?2026l`;
 
 const RELOAD_EVERY_MS = 3000;
 const MESSAGE_MS = 5000;
+/** プルリクエストを調べ直す間隔（gh は GitHub に問い合わせるので、一覧の読み直しには合わせない） */
+const PULL_REQUEST_FRESH_MS = 60_000;
+/** 選んだ行に留まってから、プルリクエストを調べるまで */
+const PULL_REQUEST_DELAY_MS = 300;
 /** tmux.conf の hook が、今いるペインが変わるたびに触れるフォルダー（Herdr app の mod と共用） */
 const TMUX_FOCUS_DIR = join(homedir(), ".cache/herdr-tools/tmux-focus");
 
@@ -67,10 +72,34 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
   };
   const selectedAgent = () => agentAt(selected(), s.at.ref);
 
+  /** 調べたプルリクエスト（worktree の場所とブランチごと） */
+  const pullRequests = new Map<string, { found?: PullRequestLookup; atMs: number }>();
+  const pullRequestKey = () => {
+    const wt = selected()?.worktree;
+    return wt?.exists ? `${wt.path}\0${wt.branch ?? ""}` : undefined;
+  };
+  let pullRequestTimer: ReturnType<typeof setTimeout> | undefined;
+  /** 選んでいる worktree のプルリクエストを、古ければ調べる。調べている間は前の結果を出しておく */
+  const loadPullRequest = () => {
+    if (pullRequestTimer) clearTimeout(pullRequestTimer);
+    pullRequestTimer = setTimeout(async () => {
+      const key = pullRequestKey();
+      const path = selected()?.worktree.path;
+      if (done || !key || !path) return;
+      const known = pullRequests.get(key);
+      if (known && Date.now() - known.atMs < PULL_REQUEST_FRESH_MS) return;
+      pullRequests.set(key, { found: known?.found, atMs: Date.now() }); // 答えを待つ間に、もう一度調べない
+      const found = await nav.github.pullRequest(path).catch((): PullRequestLookup => ({ kind: "unavailable" }));
+      pullRequests.set(key, { found, atMs: Date.now() });
+      render();
+    }, PULL_REQUEST_DELAY_MS);
+  };
+
   /** 変わった行だけを書く */
   const render = () => {
     if (done) return;
     s.nowMs = Date.now();
+    s.pullRequest = pullRequests.get(pullRequestKey() ?? "")?.found;
     const { lines, top, pageSize: height } = renderScreen(s, size());
     if (s.changes && !s.help) s.changes.top = top;
     else s.top = top;
@@ -106,6 +135,7 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
   const select = (at: Cursor) => {
     s.at = at;
     const { ref } = at;
+    loadPullRequest();
     if (ref === previewOf) return;
     previewOf = ref;
     s.preview = [];
@@ -156,7 +186,7 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
       })
       .catch((e) => {
         if (v.open === open) openCommit(v);
-        say(`読み込み失敗: ${(e as Error).message}`, true);
+        say(`Load failed: ${(e as Error).message}`, true);
       })
       .then(render);
   };
@@ -166,7 +196,7 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
   const openChanges = () => {
     const wt = selected()?.worktree;
     if (!wt || s.changes?.path === wt.path) return;
-    if (!wt.exists) return say("worktree の場所がありません", true);
+    if (!wt.exists) return say("Worktree folder is missing", true);
     const repository = view?.snap.tree.workspaces.find((w) => w.worktrees.includes(wt))?.name ?? "";
     s.changes = { path: wt.path, repository: repository.slice(repository.lastIndexOf("/") + 1), branch: worktreeDisplayName(wt), rows: [], sel: 0, top: 0 };
   };
@@ -174,7 +204,7 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
   const showChanges = () => {
     openChanges();
     void loadChanges()
-      .catch((e) => say(`読み込み失敗: ${(e as Error).message}`, true))
+      .catch((e) => say(`Load failed: ${(e as Error).message}`, true))
       .then(render);
   };
 
@@ -204,11 +234,13 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
       }
       else select(reselect(s.rows, before));
       s.loaded = true;
+      loadPullRequest();
       await loadChanges();
       void loadPreview();
     } catch (e) {
       s.loaded = true;
-      say(`読み込み失敗: ${(e as Error).message}`, true);
+      loadPullRequest();
+      say(`Load failed: ${(e as Error).message}`, true);
     } finally {
       loading = false;
     }
@@ -266,7 +298,7 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
       stdin.off("data", onData);
       out.off("resize", onResize);
       clearInterval(timer);
-      for (const t of [debounce, previewTimer, messageTimer]) if (t) clearTimeout(t);
+      for (const t of [debounce, previewTimer, messageTimer, pullRequestTimer]) if (t) clearTimeout(t);
       unsubscribe();
       watcher?.close();
       try {
@@ -415,6 +447,7 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
           s.focused = action === "focusIn";
           return;
         case "reload":
+          pullRequests.delete(pullRequestKey() ?? "");
           return void reload();
         case "toggleAll":
           s.all = !s.all;
@@ -424,7 +457,7 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
         case "browse": {
           const wt = selected()?.worktree;
           if (!wt) return;
-          if (!wt.exists) return say("worktree の場所がありません", true);
+          if (!wt.exists) return say("Worktree folder is missing", true);
           return void act(() => nav.github.openWorktree(wt.path));
         }
         case "toggleExpanded": {
@@ -441,14 +474,14 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
           if (!agent) return;
           return void act(async () => {
             const res = await nav.core.resume(agent.id);
-            return res.resumed ? `再開しました: ${agent.id}` : `再開不要: ${res.reason}`;
+            return res.resumed ? `Resumed: ${agent.id}` : `Not resumed: ${res.reason}`;
           });
         case "stop": {
           if (!agent) return;
-          const verb = agent.alive ? "停止" : "削除";
-          return ask(`${agentDisplayName(agent)} を${verb}しますか？`, async () => {
+          const [verb, past] = agent.alive ? (["Stop", "Stopped"] as const) : (["Delete", "Deleted"] as const);
+          return ask(`${verb} ${agentDisplayName(agent)}?`, async () => {
             const res = await nav.core.stopAgent(agent.id);
-            return res.stopped ? `${verb}しました: ${agentDisplayName(agent)}` : `${verb}できません: ${res.reason}`;
+            return res.stopped ? `${past}: ${agentDisplayName(agent)}` : `Not ${past.toLowerCase()}: ${res.reason}`;
           });
         }
         case "closeSession": {
@@ -457,9 +490,9 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
           // 今いるセッションを閉じると、端末が tmux から切り離される
           const session = view?.idx.sessionOf(path)?.name;
           const here = view?.idx.facts.panes.some((p) => p.current && p.session === session);
-          return ask(here ? `今いる ${session} を閉じて tmux から抜けますか？` : `${basename(path)} の tmux セッションを閉じますか？`, async () => {
+          return ask(here ? `Close ${session} (you are here) and leave tmux?` : `Close tmux session of ${basename(path)}?`, async () => {
             const res = await nav.closeSessionOf(path);
-            return res.closed ? `閉じました: ${res.session}` : "tmux セッションはありません";
+            return res.closed ? `Closed: ${res.session}` : "No tmux session";
           });
         }
       }
