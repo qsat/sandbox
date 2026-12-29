@@ -213,7 +213,7 @@ function changeRowText(r: ChangeRow, s: Screen, width: number) {
   const c = s.colors;
   switch (r.kind) {
     case "heading":
-      return spread(c.strong(SECTION[r.section]) + (r.base ? c.dim(` since ${r.base}`) : ""), c.dim(`${r.count}`), width);
+      return spread(c.muted(SECTION[r.section]) + (r.base ? c.dim(` since ${r.base}`) : ""), c.dim(`${r.count}`), width);
     case "note":
       return pad(c.dim(`   ${r.text}`), width);
     case "file": {
