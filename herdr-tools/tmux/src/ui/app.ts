@@ -350,6 +350,10 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
           return openDiff(v, row);
         case "openDiff":
           return openDiff(v, row);
+        case "browse": {
+          const hash = row?.kind === "commit" ? row.id : row?.kind === "file" && row.source.kind === "commit" ? row.source.rev : undefined;
+          return void act(() => (hash ? nav.github.openCommit(v.path, hash) : nav.github.openWorktree(v.path)));
+        }
       }
     };
     const openDiff = (v: ChangesScreen, row: ChangeRow | undefined) => {
@@ -417,6 +421,12 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
           return void reload();
         case "toggleChanges":
           return showChanges();
+        case "browse": {
+          const wt = selected()?.worktree;
+          if (!wt) return;
+          if (!wt.exists) return say("worktree の場所がありません", true);
+          return void act(() => nav.github.openWorktree(wt.path));
+        }
         case "toggleExpanded": {
           const before = s.at;
           s.expanded = !s.expanded;

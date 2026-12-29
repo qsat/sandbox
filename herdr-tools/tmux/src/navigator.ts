@@ -5,6 +5,7 @@ import { runInteractive } from "@herdr-tools/utils/run-interactive";
 import { branchRemovalMessage, destroyRefusal, GitCli, looksLikePath, resolveRef, type AgentLaunch, type Resolved, type Worktrees, type WsCore } from "@herdr-tools/ws-core";
 import { BranchChangesReader } from "./branch-changes-reader";
 import { focusGhosttyWindowOf, openGhosttyWindowRunning } from "./ghostty";
+import { GithubPage } from "./github-page";
 import { AGENTS_WINDOW, chooseClient, ensureSession, planGo, workingDir, type PaneTarget, type Step } from "./plans/go";
 import { chooseCycleTarget, continuingRecord, cycleCandidates, decideCurrentPane, MESSAGE_WHEN_NO_CANDIDATE } from "./plans/cycle";
 import { planPanes } from "./plans/panes";
@@ -43,6 +44,7 @@ export class TmuxNavigator {
   private readonly cwdWhenMissing = homedir();
   readonly sidebar: Sidebar;
   readonly changes: BranchChangesReader;
+  readonly github: GithubPage;
 
   constructor(
     readonly core: WsCore,
@@ -51,7 +53,9 @@ export class TmuxNavigator {
     private readonly hunk = new HunkCli(),
   ) {
     this.sidebar = new Sidebar(tmux);
-    this.changes = new BranchChangesReader(new GitCli(env.GIT_BIN || undefined));
+    const git = new GitCli(env.GIT_BIN || undefined);
+    this.changes = new BranchChangesReader(git);
+    this.github = new GithubPage(git, env.GH_BIN || undefined);
   }
 
   /** worktree の差分を hunk で開く。hunk のセッションがあれば中身を入れ替え、無ければ tmux セッションの hunk ウィンドウで起動し、file があればそこへ移る */
