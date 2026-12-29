@@ -1,7 +1,7 @@
 import { worktreeDisplayName } from "@herdr-tools/utils/worktree-display-name";
 import { attentionRank, type AgentNode, type AgentStatus, type Tree, type WorkspaceNode, type WorktreeNode } from "@herdr-tools/ws-core";
 import type { TmuxIndex } from "../tmux-index";
-import { statusWord } from "./words";
+import { statusSearchText } from "./words";
 
 /**
  * 一覧（ws ui / ws sidebar）の行と、カーソルの動き。I/O は無い。
@@ -66,7 +66,7 @@ function rowsOfWorktree(ws: WorkspaceNode, wt: WorktreeNode, idx: TmuxIndex, wor
     return words.every((w) => text.includes(w));
   };
   const agents = wt.agents
-    .filter((a) => matches(a.id, a.name, a.title ?? "", a.status, statusWord(a)))
+    .filter((a) => matches(a.id, a.name, a.title ?? "", a.status, statusSearchText(a)))
     .map((agent) => ({ kind: "agent" as const, ref: agent.id, agent, worktree: wt, attached: idx.isAttached(agent.id), current: idx.isCurrentAgent(agent.id), headingOnly: false }));
   const allPanes = idx.otherPanesOf(wt.path);
   const panes = (detailed ? allPanes : [])

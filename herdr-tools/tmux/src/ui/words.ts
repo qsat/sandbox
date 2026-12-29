@@ -1,11 +1,21 @@
 import type { AgentNode } from "@herdr-tools/ws-core";
 
-const WORD: Record<string, string> = { blocked: "入力待ち", error: "エラー", idle: "待機中", working: "作業中", done: "完了" };
+/** 状態の表示の語と、絞り込みで打てる日本語 */
+const WORDS: Record<string, [shown: string, japanese: string]> = { blocked: ["Waiting", "入力待ち"], error: ["Error", "エラー"], idle: ["Idle", "待機中"], working: ["Working", "作業中"], done: ["Done", "完了"] };
+
+function wordsOf(a: AgentNode) {
+  if (!a.alive) return ["Exited", "終了"] as const;
+  if (a.resumable) return ["Interrupted", "中断"] as const;
+  return WORDS[a.status] ?? (["Unknown", "状態不明"] as const);
+}
 
 export function statusWord(a: AgentNode) {
-  if (!a.alive) return "終了";
-  if (a.resumable) return "中断";
-  return WORD[a.status] ?? "状態不明";
+  return wordsOf(a)[0];
+}
+
+/** 絞り込みで当てる状態の語（表示の英語と、日本語） */
+export function statusSearchText(a: AgentNode) {
+  return wordsOf(a).join(" ");
 }
 
 /** 経過時間を 1 語で（42s・3m・2h・5d） */

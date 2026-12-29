@@ -185,9 +185,9 @@ function briefLines(s: Screen, width: number) {
   if (a) {
     const ctx = contextUsage(a);
     const reason = a.alive ? (a.message?.replace(/\s+/g, " ") ?? a.blockedReason ?? "") : "";
-    return [c.strong(truncate(agentTitle(a), width)), joined(agentStatusPaint(a, c)(statusWord(a)), a.alive && !a.resumable && !isWaiting(a) ? c.dim(elapsed(a.statusMs, s.nowMs)) : "", ctx && ctx.tone !== "muted" ? c.tone[ctx.tone](`${ctx.used}%`) : "", a.resumable ? c.muted("R で再開") : c.muted(reason))];
+    return [c.strong(truncate(agentTitle(a), width)), joined(agentStatusPaint(a, c)(statusWord(a)), a.alive && !a.resumable && !isWaiting(a) ? c.dim(elapsed(a.statusMs, s.nowMs)) : "", ctx && ctx.tone !== "muted" ? c.tone[ctx.tone](`${ctx.used}%`) : "", a.resumable ? c.muted("R to resume") : c.muted(reason))];
   }
-  if (r.kind === "pane") return [c.strong(r.command), c.dim(`tmux のペイン ${r.ref}`)];
+  if (r.kind === "pane") return [c.strong(r.command), c.dim(`tmux pane ${r.ref}`)];
   return [c.strong(truncate(worktreeDisplayName(r.worktree), width)), c.dim(tailOf(r.worktree.path, width))];
 }
 
@@ -198,8 +198,8 @@ function agentStatusPaint(a: AgentNode, c: BoardPaints): Paint {
 const tailOf = (path: string, width: number) => (path.length > width ? `${ICON.ellipsis}${path.slice(-(width - 1))}` : path);
 
 const SECTION = { uncommitted: "Uncommitted changes", commits: "Commits" };
-const STAGED = { yes: "ステージ済み", partly: "一部ステージ済み", no: "" };
-const MARK_WORD: Record<string, string> = { M: "変更", A: "追加", D: "削除", R: "名前の変更", C: "コピー", T: "種類の変更", U: "衝突", "?": "未追跡" };
+const STAGED = { yes: "staged", partly: "partly staged", no: "" };
+const MARK_WORD: Record<string, string> = { M: "Modified", A: "Added", D: "Deleted", R: "Renamed", C: "Copied", T: "Type changed", U: "Conflict", "?": "Untracked" };
 
 function markPaint(mark: string, c: BoardPaints): Paint {
   return mark === "A" || mark === "?" ? c.added : mark === "D" || mark === "U" ? c.danger : mark === "R" || mark === "C" ? c.accent : c.status("working");
@@ -262,43 +262,43 @@ function detailLines(s: Screen, width: number, height: number) {
       lines.push(...wrap(agentTitle(a), width, 2).map(c.strong));
       lines.push(joined(agentStatusPaint(a, c)(statusWord(a) + (a.alive && a.blockedReason ? `:${a.blockedReason}` : "")), since && a.alive ? c.dim(since) : "", ctx ? c.tone[ctx.tone](ctx.text) : "", c.dim(a.id)));
       if (a.message) lines.push(...wrap(a.message.replace(/\s+/g, " "), width, 1).map(c.text));
-    } else if (r.kind === "pane") lines.push(c.strong(r.command), c.dim(`tmux のペイン ${r.ref}`));
-    else lines.push(c.dim(`${wt.agents.length ? `エージェント ${wt.agents.length}` : "エージェントなし（n で起動）"}  ${r.kind === "worktree" && r.hasSession ? "tmux セッションあり" : "tmux セッションなし"}`));
+    } else if (r.kind === "pane") lines.push(c.strong(r.command), c.dim(`tmux pane ${r.ref}`));
+    else lines.push(c.dim(`${wt.agents.length ? `${wt.agents.length} agent${wt.agents.length > 1 ? "s" : ""}` : "No agents (n to start)"}  ${r.kind === "worktree" && r.hasSession ? "tmux session" : "no tmux session"}`));
     lines.push(`${c.branch(ICON.branch)}  ${c.branch(truncate(worktreeDisplayName(wt), width - 3))}`, c.dim(tailOf(wt.path, width)));
   }
   return Array.from({ length: height }, (_, i) => pad(lines[i] ?? "", width));
 }
 
 const CHANGE_KEYS: [string, string][] = [
-  ["j k ↓ ↑", "移動"],
-  ["J K", "次・前の節"],
-  ["C-d C-u", "半画面ずつ"],
-  ["g G", "先頭・末尾"],
-  ["Enter", "差分／ファイル"],
-  ["o", "コミットの差分"],
-  ["r", "読み直す"],
-  ["l h", "ファイル開閉"],
-  ["d Esc", "一覧へ戻る"],
-  ["q", "閉じる"],
+  ["j k ↓ ↑", "Move"],
+  ["J K", "Next/prev section"],
+  ["C-d C-u", "Half page"],
+  ["g G", "First / last"],
+  ["Enter", "Diff / files"],
+  ["o", "Commit diff"],
+  ["r", "Reload"],
+  ["l h", "Open/close files"],
+  ["d Esc", "Back to list"],
+  ["q", "Close"],
 ];
 
 const KEYS: [string, string][] = [
-  ["j k ↓ ↑", "移動"],
-  ["h l ← →", "行の中で選ぶ"],
-  ["J K", "リポジトリ移動"],
-  ["Tab", `次の待ち ${["blocked", "error", "done"].map(statusGlyph).join("  ")}`],
-  ["C-d C-u", "半画面ずつ移動"],
-  ["g G", "先頭・末尾"],
-  ["Enter", "そこへ移る"],
-  ["/", "絞り込み"],
-  ["n", "claude を起動"],
-  ["R", "再開"],
-  ["s", "停止・削除"],
-  ["x", "セッション終了"],
-  ["d", "変更とコミット"],
-  ["p", "1 件 1 行で詳しく"],
-  ["a", "ghq の全 worktree"],
-  ["r", "読み直す"],
+  ["j k ↓ ↑", "Move"],
+  ["h l ← →", "Select in row"],
+  ["J K", "Next/prev repo"],
+  ["Tab", `Waiting ${["blocked", "error", "done"].map(statusGlyph).join("  ")}`],
+  ["C-d C-u", "Half page"],
+  ["g G", "First / last"],
+  ["Enter", "Go there"],
+  ["/", "Filter"],
+  ["n", "Start claude"],
+  ["R", "Resume"],
+  ["s", "Stop / delete"],
+  ["x", "Close session"],
+  ["d", "Changes, commits"],
+  ["p", "Detailed rows"],
+  ["a", "All ghq worktrees"],
+  ["r", "Reload"],
 ];
 
 function helpLines(s: Screen, width: number, height: number) {
@@ -307,8 +307,8 @@ function helpLines(s: Screen, width: number, height: number) {
     const lines = CHANGE_KEYS.map(([k, what]) => ` ${pad(c.accent(k), 8)} ${c.text(what)}`);
     return Array.from({ length: height }, (_, i) => pad(lines[i] ?? "", width));
   }
-  const keys = [...KEYS, ...(s.resident ? ([["Esc", "元のペインへ"], ["q", "閉じる"]] as [string, string][]) : ([["q Esc", "閉じる"]] as [string, string][]))];
-  const legend = (["blocked", "error", "done", "working", "idle"] as const).map((st) => `${c.status(st)(statusGlyph(st))}  ${c.muted({ blocked: "入力待ち", error: "エラー", done: "完了", working: "作業中", idle: "待機中" }[st])}`);
+  const keys = [...KEYS, ...(s.resident ? ([["Esc", "Back to pane"], ["q", "Close"]] as [string, string][]) : ([["q Esc", "Close"]] as [string, string][]))];
+  const legend = (["blocked", "error", "done", "working", "idle"] as const).map((st) => `${c.status(st)(statusGlyph(st))}  ${c.muted({ blocked: "Waiting", error: "Error", done: "Done", working: "Working", idle: "Idle" }[st])}`);
   const lines = [...keys.map(([k, what]) => ` ${pad(c.accent(k), 8)} ${c.text(what)}`), "", ` ${legend.slice(0, 2).join("  ")}`, ` ${legend.slice(2, 4).join("  ")}`, ` ${legend[4]}`];
   return Array.from({ length: height }, (_, i) => pad(lines[i] ?? "", width));
 }

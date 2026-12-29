@@ -97,7 +97,7 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
     const { ref } = s.at;
     const agent = selectedAgent();
     const pane = !isWide(size()) || !r ? undefined : agent ? view?.idx.panesOf(agent.id)[0]?.paneId : r.kind === "pane" ? r.ref : r.kind === "worktree" ? r.paneIds[0] : undefined;
-    const lines = pane ? capturedLines(await nav.tmux.capture(pane)) : agent ? ["", s.colors.dim("会話ペインはまだありません（Enter で開きます）")] : [];
+    const lines = pane ? capturedLines(await nav.tmux.capture(pane)) : agent ? ["", s.colors.dim("No conversation pane yet (Enter to open)")] : [];
     if (s.at.ref !== ref) return;
     s.preview = lines;
     render();

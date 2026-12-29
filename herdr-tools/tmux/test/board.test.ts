@@ -114,7 +114,8 @@ describe("絞り込み", () => {
     expect(isSelectable(xs[0])).toBe(false);
     expect(moveBy(xs, 0, 0)).toBe(1);
   });
-  test("状態の日本語でも絞れる", () => {
+  test("状態は、表示の英語でも日本語でも絞れる", () => {
+    expect(refs(board(AGENTS, "waiting"))).toEqual([B, "t3"]);
     expect(refs(board(AGENTS, "入力待ち"))).toEqual([B, "t3"]);
   });
   test("コマンド名でペインを探せる（ふだんは行にしていなくても）", () => expect(refs(board(AGENTS, "nvim"))).toEqual([A, "%2"]));
@@ -142,7 +143,7 @@ describe("画面", () => {
   });
   test("狭ければ一覧の下に詳細、広ければ右に詳細とプレビュー", () => {
     const show = (columns: number) => renderScreen(screen, { columns, rows: 30 }).lines.map(plain).join("\n");
-    expect(show(42)).toContain("入力待ち");
+    expect(show(42)).toContain("Waiting");
     expect(show(42)).not.toContain("会話");
     expect(show(160)).toContain("会話");
   });
@@ -160,13 +161,13 @@ describe("画面", () => {
   });
   test("下の 2 行に、指しているエージェントの作業と状態を出す", () => {
     const lines = renderScreen({ ...screen, rows: board([agent("t1", A, "blocked", { title: "ログイン", message: "許可しますか" })]), at: { row: 0, ref: "t1" } }, { columns: 28, rows: 30 }).lines.map(plain);
-    expect(lines.slice(-2).map((l) => l.trim())).toEqual(["ログイン", "入力待ち 許可しますか"]);
+    expect(lines.slice(-2).map((l) => l.trim())).toEqual(["ログイン", "Waiting 許可しますか"]);
   });
   test("時間は、人を待っているエージェントの行にだけ出す。ほかは下の詳細に出す", () => {
     const show = (status: AgentRecord["status"]) => renderScreen({ ...screen, rows: board([agent("t1", A, status, { statusMs: 0 })]), at: { row: 0, ref: "t1" }, nowMs: 180_000 }, { columns: 28, rows: 30 }).lines.map(plain);
     expect(show("blocked").find((l) => l.includes("main"))).toContain("3m");
     expect(show("working").find((l) => l.includes("main"))).not.toContain("3m");
-    expect(show("working").at(-1)!.trim()).toBe("作業中 3m");
+    expect(show("working").at(-1)!.trim()).toBe("Working 3m");
   });
   test("context の使用率は、残りわずかでも行には出さず、下の詳細に出す", () => {
     const lines = renderScreen({ ...screen, rows: board([agent("t1", A, "working", { contextUsedPercentage: 91 })]), at: { row: 0, ref: "t1" } }, { columns: 28, rows: 30 }).lines.map(plain);
