@@ -6,5 +6,5 @@ export { parseEditFile } from "./plans/edit";
 export { parseHunkSource } from "./plans/hunk";
 export { sessionsOfMissingWorktrees } from "./plans/prune";
 export { renderText, usageLine } from "./ui/rows";
-export { runPopup } from "./ui/popup";
 export { itemId, itemLabel } from "./sidebar-order";
+export { runUi } from "./ui/app";

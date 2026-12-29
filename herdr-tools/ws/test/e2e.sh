@@ -280,20 +280,57 @@ echo "ui（pty で開いてキー操作）"
 ws go "$API" --client "$CLIENT"
 UI="$TMP/ui.out"
 # Enter のあとに q も送る: Enter が効かなくても ui が閉じ、止まらずに次の check の失敗として出る
-ui_drive "$UI" $'\r' sleep:1 q
+ui_drive "$UI" /feat-auth $'\r' sleep:1 q
 check "一覧に worktree とエージェントが出る" "$(out_has "$UI" 'api-feat-auth' && echo 1 || echo 0)" "1"
-check "先頭の行（エージェントが動いている api=feat-auth）で Enter → そこへ移動して閉じる" "$(client_session)" "api=feat-auth"
+check "絞り込んで Enter → そこへ移動して閉じる" "$(client_session)" "api=feat-auth"
 UI_EXIT=0
 ui_drive "$UI" jjq || UI_EXIT=$?
 check "q で閉じる" "exit=$UI_EXIT" "exit=0"
 
+echo "sidebar（一覧を常設のペインに出す）"
+API_PANE="$(t list-panes -s -t '=api:' -F '#{pane_id} #{@ws_agent}' | awk '!$2{print $1; exit}')" # 会話でないペイン
+ws go "$API_PANE" --client "$CLIENT"
+API_WINDOW="$(t display-message -p -t "$API_PANE" '#{window_id}')"
+t split-window -h -d -t "$API_PANE" # 並びが元に戻ることを見るため、2 ペインにしておく
+LAYOUT="$(t display-message -p -t "$API_WINDOW" '#{window_layout}')"
+side_pane() { t list-panes -a -F '#{pane_id} #{@ws_sidebar}' | awk '$2{print $1}'; }
+side_window() { t display-message -p -t "$(side_pane)" '#{window_id}' 2>/dev/null || true; }
+client_at() { t list-clients -F '#{client_name} '"$1" | awk -v c="$CLIENT" '$1==c{print $2}'; }
+# 条件が成り立つまで待つ（最大 5 秒）。成り立たなければ、続く check が失敗として出る
+until_ok() { for _ in $(seq 50); do "$@" && return 0; sleep 0.1; done; return 0; }
+side_shows() { t capture-pane -p -t "$(side_pane)" | grep -qF -- "$1"; }
+side_followed() { [ "$(client_session)" = "$1" ] && [ "$(side_window)" = "$(client_at '#{window_id}')" ]; }
+ws sidebar --pane "$API_PANE"
+SIDE="$(side_pane)"
+check "左端に、高さいっぱいで開いてフォーカスを移す" "$(t display-message -p -t "$SIDE" '#{pane_left} #{==:#{pane_height},#{window_height}} #{pane_active}')" "0 1 1"
+check "サイドバーはペインの一覧に出さない" "$(ws list --json | jq --arg p "$SIDE" '[.workspaces[].worktrees[].tmux.panes[] | select(.paneId==$p)] | length')" "0"
+check "サイドバーにいる間も、今いる行は直前のペイン" "$(current_row)" "pane:$API_PANE"
+until_ok side_shows 'api-feat-auth'
+ws sidebar --pane "$SIDE"
+check "サイドバーの中で呼ぶと、出したまま元のペインへ戻る" "$(client_at '#{pane_id}') $(side_pane)" "$API_PANE $SIDE"
+ws sidebar --pane "$API_PANE"
+check "もう一度呼ぶと、開き直さずそこへ移る" "$(client_at '#{pane_id}')" "$SIDE"
+t send-keys -t "$SIDE" / feat-auth Enter
+until_ok side_followed api=feat-auth
+check "Enter で移っても閉じず、移った先についてくる" "$(client_session) $(side_pane) $(side_window)" "api=feat-auth $SIDE $(client_at '#{window_id}')"
+check "フォーカスは本体のペインに置く" "$([ "$(client_at '#{pane_id}')" != "$SIDE" ] && echo yes)" "yes"
+sleep 0.3
+check "離れたウィンドウは、元の並びに戻る" "$(t display-message -p -t "$API_WINDOW" '#{window_layout}')" "$LAYOUT"
+ws go "$API" --client "$CLIENT"
+check "ws go での移動にもついてくる" "$(side_window)" "$API_WINDOW"
+t send-keys -t "$SIDE" Escape q
+for _ in $(seq 50); do [ -z "$(side_pane)" ] && break; sleep 0.1; done
+check "q で閉じ、元の並びに戻る" "$(side_pane)|$(t display-message -p -t "$API_WINDOW" '#{window_layout}')" "|$LAYOUT"
+check "--width は 20 以上の整数だけ" "$(ws sidebar --pane "$API_PANE" --width 5 2>&1 || true)" "ws: --width には 20 以上の整数を指定してください: 5"
+
 echo "close（tmux セッションを閉じる。エージェントは止めない）"
 has_session() { if t has-session -t "=$1" 2>/dev/null; then echo yes; else echo no; fi; }
+ws go "$FEAT" --client "$CLIENT" # 閉じるセッションを見ていると、クライアントごと切り離される
 check "閉じる前は api のセッションがある" "$(has_session api)" "yes"
-# 最後の行は main の下のペインの行（移動だけで x は効かない）なので、k で 1 つ上の main の worktree の行に移ってから x を押す
-ui_drive "$UI" Gkxn sleep:1 q
+# 並びは木の順で固定なので、先頭の行は本体（main）の worktree
+ui_drive "$UI" gxn sleep:1 q
 check "一覧で x のあと y 以外を押すと閉じない" "$(has_session api)" "yes"
-ui_drive "$UI" Gkxy 'wait:閉じました: api' q
+ui_drive "$UI" gxy 'wait:閉じました: api' q
 check "一覧で x → y で閉じる" "$(has_session api)" "no"
 check "閉じたことを一覧に出す" "$(out_has "$UI" '閉じました: api' && echo 1 || echo 0)" "1"
 check "セッションが無ければ何もしない" "$(ws close "$API")" "skip $API: no-session"
@@ -305,9 +342,10 @@ check "エージェントは herdr-core に残る" "$(state '[.terminals[] | sel
 echo "ui の s（エージェントを止めて一覧から消す）"
 terminal_count() { state '[.terminals[]] | length'; }
 BEFORE="$(terminal_count)"
-ui_drive "$UI" jsn sleep:1 q
+# 絞り込みを Esc で解いても、選んだ行はそのまま残る
+ui_drive "$UI" /api-feat-auth $'\e' sleep:0.2 sn sleep:1 q
 check "一覧で s のあと y 以外を押すと止めない" "$(terminal_count)" "$BEFORE"
-ui_drive "$UI" jsy 'wait:停止しました' q
+ui_drive "$UI" /api-feat-auth $'\e' sleep:0.2 sy 'wait:停止しました' q
 check "一覧で s → y で止めて herdr-core から消す" "$(terminal_count)" "$((BEFORE - 1))"
 check "止めたことを一覧に出す" "$(out_has "$UI" '停止しました' && echo 1 || echo 0)" "1"
 

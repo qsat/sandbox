@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "tmux クライアント: セッション・ペインへの移動、popup の一覧",
+  "description": "tmux クライアント: セッション・ペインへの移動、一覧（サイドバー・popup）",
   "exports": {
     ".": "./src/index.ts",
     "./list-json": "./src/list-json.ts",

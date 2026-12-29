@@ -1,7 +1,8 @@
 import { run } from "@herdr-tools/utils/run";
 import { runInteractive } from "@herdr-tools/utils/run-interactive";
 import { runOk } from "@herdr-tools/utils/run-ok";
-import { markCurrentPanes } from "./current-pane";
+import { markCurrentPanes, withoutSidebars } from "./current-pane";
+import { LAYOUT_BEFORE_SIDEBAR_OPTION, SIDEBAR_PANE_OPTION, widthIn, type SidebarPane } from "./plans/sidebar";
 
 export const AGENT_PANE_OPTION = "@ws_agent";
 
@@ -48,14 +49,14 @@ export class TmuxServer {
 
   async listPanes() {
     const [lines, clients] = await Promise.all([
-      this.linesOrNoneWhenServerIsDown(["list-panes", "-a", "-F", format("#{pane_id}", `#{${AGENT_PANE_OPTION}}`, "#{pane_dead}", "#{session_name}", "#{window_name}", "#{pane_current_command}", "#{window_active}", "#{pane_active}")]),
+      this.linesOrNoneWhenServerIsDown(["list-panes", "-a", "-F", format("#{pane_id}", `#{${AGENT_PANE_OPTION}}`, "#{pane_dead}", "#{session_name}", "#{window_name}", "#{pane_current_command}", "#{window_active}", "#{pane_active}", "#{pane_last}", "#{window_id}", `#{${SIDEBAR_PANE_OPTION}}`)]),
       this.listClients(),
     ]);
     const panes = lines.map((l) => {
-      const [paneId = "", agentId = "", dead = "0", session = "", window = "", command = "", windowActive = "0", paneActive = "0"] = fields(l);
-      return { paneId, agentId: agentId || null, dead: dead === "1", session, window, command, active: windowActive === "1" && paneActive === "1" };
+      const [paneId = "", agentId = "", dead = "0", session = "", window = "", command = "", windowActive = "0", paneActive = "0", last = "0", windowId = "", sidebar = ""] = fields(l);
+      return { paneId, agentId: agentId || null, dead: dead === "1", session, window, command, windowId, windowActive: windowActive === "1", active: paneActive === "1", last: last === "1", sidebar: sidebar !== "" };
     });
-    return markCurrentPanes(panes, clients);
+    return markCurrentPanes(withoutSidebars(panes), clients);
   }
 
   async listClients() {
@@ -72,9 +73,119 @@ export class TmuxServer {
     return (r.code === 0 && r.stdout.trim()) || undefined;
   }
 
-  async paneShownBy(client: string) {
-    const r = await run(this.bin, this.argv(["display-message", "-p", "-c", client, "#{pane_id}"]));
+  private async read(args: string[]) {
+    const r = await run(this.bin, this.argv(["display-message", "-p", ...args]));
     return (r.code === 0 && r.stdout.trim()) || undefined;
+  }
+
+  /** クライアントが今いるペイン。サイドバーにいるときは、その直前にいたペイン */
+  async paneShownBy(client: string) {
+    const [paneId, sidebar, windowId = ""] = await this.shownByClient(client, "#{pane_id}", `#{${SIDEBAR_PANE_OPTION}}`, "#{window_id}");
+    if (!sidebar) return paneId || undefined;
+    const lines = await this.linesOrNoneWhenServerIsDown(["list-panes", "-t", windowId, "-F", format("#{pane_id}", "#{pane_last}")]);
+    return lines.map(fields).find(([, last]) => last === "1")?.[0];
+  }
+
+  async windowShownBy(client: string) {
+    return (await this.shownByClient(client, "#{window_id}"))[0];
+  }
+
+  /** クライアントが今見ている場所の値。display-message -c は、ペインの中から呼ぶとそのペイン（TMUX_PANE）の値を答えるので使わない */
+  private async shownByClient(client: string, ...formats: string[]) {
+    const lines = await this.linesOrNoneWhenServerIsDown(["list-clients", "-F", format("#{client_name}", ...formats)]);
+    return lines.map(fields).find(([name]) => name === client)?.slice(1) ?? [];
+  }
+
+  windowOf(paneId: string) {
+    return this.read(["-t", paneId, "#{window_id}"]);
+  }
+
+  /** どれかのクライアントが今見ているウィンドウ */
+  shownWindows() {
+    return this.linesOrNoneWhenServerIsDown(["list-clients", "-F", "#{window_id}"]);
+  }
+
+  async sidebars(): Promise<SidebarPane[]> {
+    const lines = await this.linesOrNoneWhenServerIsDown(["list-panes", "-a", "-F", format("#{pane_id}", `#{${SIDEBAR_PANE_OPTION}}`, "#{window_id}", "#{pane_active}", "#{pane_width}", "#{pane_left}", "#{pane_height}", "#{window_width}", "#{window_height}")]);
+    return lines.flatMap((l) => {
+      const [paneId = "", base = "", windowId = "", active, width, left, height, windowWidth, windowHeight] = fields(l);
+      if (!base) return [];
+      return [{ paneId, windowId, focused: active === "1", baseWidth: Number(base), width: Number(width), left: Number(left), height: Number(height), windowWidth: Number(windowWidth), windowHeight: Number(windowHeight) }];
+    });
+  }
+
+  /** ウィンドウの左端に、高さいっぱいのサイドバーを開いてフォーカスを移す */
+  async openSidebar(windowId: string, command: string[], width: number) {
+    const windowWidth = await this.rememberLayout(windowId);
+    // 開いた一覧が自分自身をペインの行に数えないよう、印は split-window と同じ呼び出しで付ける（続くコマンドの対象は、新しいペイン）
+    await this.exec(["split-window", "-h", "-b", "-f", "-l", String(widthIn(windowWidth, width)), "-t", windowId, ...command, ";", "set-option", "-p", SIDEBAR_PANE_OPTION, String(width)]);
+  }
+
+  /** サイドバーを window の左端に置き直す。出ていったウィンドウは、置く前の並びに戻す */
+  async dockSidebar(sidebar: SidebarPane, windowId: string) {
+    const neighbor = (await this.linesOrNoneWhenServerIsDown(["list-panes", "-t", windowId, "-F", "#{pane_id}"])).find((p) => p !== sidebar.paneId);
+    if (!neighbor) return;
+    const moving = sidebar.windowId !== windowId;
+    const windowWidth = moving ? await this.rememberLayout(windowId) : sidebar.windowWidth;
+    await this.exec(["join-pane", "-h", "-b", "-f", "-d", "-l", String(widthIn(windowWidth, sidebar.baseWidth)), "-s", sidebar.paneId, "-t", neighbor]);
+    if (moving) await this.restoreLayout(sidebar.windowId);
+  }
+
+  async resizePaneWidth(paneId: string, width: number) {
+    await this.exec(["resize-pane", "-t", paneId, "-x", String(width)]);
+  }
+
+  async setSidebarWidth(paneId: string, width: number) {
+    await this.exec(["set-option", "-p", "-t", paneId, SIDEBAR_PANE_OPTION, String(width)]);
+  }
+
+  async closeSidebar(sidebar: SidebarPane) {
+    const layout = await this.layoutBeforeSidebar(sidebar.windowId);
+    // サイドバーの中から呼ぶと、ペインを閉じた時点でこのプロセスも終わるので、並びを戻すところまでを 1 回の呼び出しで頼む
+    await run(this.bin, this.argv(["kill-pane", "-t", sidebar.paneId, ...(layout ? [";", "select-layout", "-t", sidebar.windowId, layout] : [])]));
+  }
+
+  private async rememberLayout(windowId: string) {
+    const [layout = "", width = "0"] = fields((await this.read(["-t", windowId, format("#{window_layout}", "#{window_width}")])) ?? "");
+    await this.exec(["set-option", "-w", "-t", windowId, LAYOUT_BEFORE_SIDEBAR_OPTION, layout]);
+    return Number(width);
+  }
+
+  private async layoutBeforeSidebar(windowId: string) {
+    const r = await run(this.bin, this.argv(["show-options", "-w", "-q", "-v", "-t", windowId, LAYOUT_BEFORE_SIDEBAR_OPTION]));
+    return r.code === 0 ? r.stdout.trim() : "";
+  }
+
+  /** ウィンドウが無くなった・ペインの数が変わったときは戻せないので、何もしない */
+  private async restoreLayout(windowId: string) {
+    const layout = await this.layoutBeforeSidebar(windowId);
+    if (layout) await run(this.bin, this.argv(["select-layout", "-t", windowId, layout]));
+  }
+
+  async focusPane(paneId: string) {
+    await this.exec(["select-pane", "-t", paneId]);
+  }
+
+  /** ウィンドウの中で、直前にいたペインへ戻る。無ければサイドバーの右隣へ */
+  async focusLastPane(windowId: string) {
+    const r = await run(this.bin, this.argv(["last-pane", "-t", windowId]));
+    if (r.code !== 0) await run(this.bin, this.argv(["select-pane", "-R", "-t", windowId]));
+  }
+
+  /** ペインに今出ている画面（色付き）。閉じていれば空 */
+  async capture(paneId: string) {
+    const r = await run(this.bin, this.argv(["capture-pane", "-e", "-p", "-t", paneId]));
+    return r.code === 0 ? r.stdout : "";
+  }
+
+  /** window のペインを等分に並べる。サイドバーがあれば格子に組み込まず、いったん外して左端に置き直す */
+  private async tile(windowTarget: string) {
+    const windowId = await this.read(["-t", windowTarget, "#{window_id}"]);
+    const sidebar = (await this.sidebars()).find((s) => s.windowId === windowId);
+    if (!sidebar || !windowId) return void (await this.exec(["select-layout", "-t", windowTarget, "tiled"]));
+    const parked = (await this.exec(["break-pane", "-d", "-P", "-F", "#{window_id}", "-s", sidebar.paneId, "-t", windowTarget.slice(0, windowTarget.lastIndexOf(":") + 1)])).trim();
+    await this.exec(["select-layout", "-t", windowTarget, "tiled"]);
+    await this.dockSidebar({ ...sidebar, windowId: parked }, windowId);
   }
 
   async paneInfo(paneId: string) {
@@ -135,7 +246,7 @@ export class TmuxServer {
     const paneId = (await this.hasWindow(session, window))
       ? (await this.exec(["split-window", "-d", "-t", windowTarget, "-c", cwd, "-P", "-F", "#{pane_id}", command])).trim()
       : (await this.exec(["new-window", "-d", "-t", `${exact(session)}:`, "-n", window, "-c", cwd, "-P", "-F", "#{pane_id}", command])).trim();
-    await this.exec(["select-layout", "-t", windowTarget, "tiled"]);
+    await this.tile(windowTarget);
     await this.markPaneAsConversation(paneId, agentId);
     await this.selectPane(paneId);
     return paneId;
@@ -146,7 +257,7 @@ export class TmuxServer {
     const windowTarget = `${exact(session)}:${window}`;
     if (await this.hasWindow(session, window)) await this.exec(["join-pane", "-d", "-s", paneId, "-t", windowTarget]);
     else await this.exec(["break-pane", "-d", "-s", paneId, "-t", `${exact(session)}:`, "-n", window]);
-    await this.exec(["select-layout", "-t", windowTarget, "tiled"]);
+    await this.tile(windowTarget);
     await this.selectPane(paneId);
   }
 

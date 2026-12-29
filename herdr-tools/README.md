@@ -35,10 +35,11 @@ herdr-tools/
 │   ├── plans/                    go（ws go の判断フロー）/ cycle（ws next の列と次に移る先）/ panes / prune / hunk（ws hunk の計画）/ edit（ws edit の計画）。I/O なし
 │   ├── navigator.ts              計画を TmuxServer と WsCore で実行する
 │   ├── tmux-server.ts, ghostty.ts, hunk-cli.ts（hunk の daemon への問い合わせ）
+│   ├── sidebar.ts                ws sidebar のペインを開く・持ってくる・閉じる（判断は plans/sidebar.ts）
 │   ├── list-json.ts              ws list --json の形（ListedTree）
 │   ├── sidebar-order.ts          サイドバー（mod）の行の並びと、ws step が次・前の行を選ぶ処理、畳んだ workspace の共有状態のキー。mod と共有する。I/O なし
 │   ├── step-state.ts             ws step が読むファイル（mod が畳んだ workspace）と、ws next が読み書くファイル（前回の巡回の記録）
-│   └── ui/                       rows（一覧の行）/ popup（ws ui）/ keys
+│   └── ui/                       ws ui の画面。board（行の並び・カーソル・絞り込み）/ view（描画）/ keys は I/O なし、app が端末とつなぐ。rows は ws list の出力
 ├── herdr-app/                    クライアント: Herdr app の mod（ws を exec するだけ）
 │   ├── src/agent-board/          board.ts（行と ws の呼び出し）/ main.ts（Herdr app の API）/ notify/（エージェントが blocked・done に変わったときの macOS の通知。attention.ts（通知するかの判断）/ transcript.ts（Claude Code の会話の記録の場所と解析）/ message.ts（通知の文面）/ commands.ts（terminal-notifier と osascript の引数）/ notifier.ts（記録を読み、コマンドを順に試し、ログを書く。I/O は引数で受ける））
 │   ├── src/workspace-picker/     ghq の worktree を絞り込んで選ぶ popup の mod。candidates.ts（候補・絞り込み・選んだときにすること。I/O なし）/ main.ts（Herdr app の API）
@@ -56,7 +57,7 @@ herdr-tools/
 `test/architecture.test.ts` がこの向きと、utils の1ファイル1関数、mod のバンドルが Herdr app の API 以外を import しないことを検査する。
 
 mod は TypeScript で書き、`bun build` で `herdr` / `gpui-kit` だけを外部 import に残した1ファイル（`dist/mods/agent-board/main.js`）にまとめる。
-表示の部品（状態アイコン・文言・タグ）は utils にあり、tmux の popup と mod が同じものを使う。
+表示の部品（状態アイコン・文言・タグ）は utils にあり、tmux の一覧と mod が同じものを使う。
 
 会話ペインの印は tmux のペインオプション `@ws_agent`（値はエージェントの id）。
 `ws list --json` は ws-core の木に tmux の情報を `tmux` キーで添えて出す（`worktree.tmux.session`、`worktree.tmux.panes`（会話ペイン以外の生きたペイン）、`agent.tmux.attached` / `agent.tmux.panes`）。
@@ -71,7 +72,7 @@ mod は TypeScript で書き、`bun build` で `herdr` / `gpui-kit` だけを外
    - mod 5 つ（agent-board・commit-history・pull-requests・workspace-picker・worktree-changes）をバンドル（`dist/mods/<mod>/`）して `~/.config/herdr-app/mods/<mod>/` に、レイアウトを `~/.config/herdr-app/layouts/agents.json` に置く（上半分に agent-board、下半分の stack（id `lower`）に worktree-changes・commit-history・pull-requests を重ねる。3 つは各 mod の題名の帯のタブ「Changes」「Commits」「Pull requests」で切り替える。Herdr app の stack の帯は番号しか出さないので使わない。既にある `agents.json` は上書きしないので、前の形のままなら `herdr-app/layouts/agents.json` を手で写す）
    - `herdr-app` があれば `herdr-app check` を通す
 4. `ws/config/claude-settings.json` の SessionStart hook と statusLine を `~/.claude/settings.json` に足す
-5. `tmux/config/tmux.conf` のキー（`prefix a` 一覧を枠線なしの popup で開く、`prefix A` 全ペイン表示、`prefix b` で次のエージェントへ巡回、`prefix B` で後ろへ巡回、`M-B` / `M-W` で prefix 無しの巡回）を `~/.tmux.conf` に足す
+5. `tmux/config/tmux.conf` のキー（`prefix a` 一覧をサイドバーに出す、`prefix C-a` 一覧を popup で開く、`prefix A` 全ペイン表示、`prefix b` で次のエージェントへ巡回、`prefix B` で後ろへ巡回、`M-B` / `M-W` で prefix 無しの巡回）を `~/.tmux.conf` に足す
 6. Herdr app のキーで巡回するには、`~/.config/herdr-app/keys.json` の `global` に次の 2 行を足す
    ```json
    "ctrl-alt-shift-j": "agent-board.next",
@@ -101,14 +102,14 @@ mod は TypeScript で書き、`bun build` で `herdr` / `gpui-kit` だけを外
 | その worktree に入る | `C-e`（tm）で選ぶ（今までどおり） | 一覧で worktree をクリック → Ghostty が前に出る |
 | エージェントを起動する | `cc`（`ws new --here`。今のペインで会話）か `ws new --attach`（agents ウィンドウへ移る） | worktree の行の、＋ とエージェントのアイコン（ロボットの顔）のボタン |
 | workspace を絞り込んで選び、ボードに出す | — | `ctrl-e`（`keys.json` の `layout:agents` に `"ctrl-e": "mod.open:workspace-picker"` を足す。agents のレイアウトはターミナルを持たないので、ターミナルの `ctrl-e` は奪わない）か、agent-board の題名の帯の ＋ ボタンで workspace-picker を開く。ghq のすべての worktree（`ws list --json --all`）を、打った文字で fzf のように絞り込み（空白で区切った語はすべてに当てはまるもの）、`ctrl-j` / `ctrl-k`（↓ / ↑）で選び、`Enter` かクリックで決める。ボードにもう出ている worktree（印「ボード」）は、起動せずに agent-board でその行を選ぶ（畳んだ workspace は開く。共有値 `agent-board.reveal` で頼む）。出ていなければ `ws new <worktree> --attach --from-app` で claude を起動してボードに出す。`Esc` で閉じる |
-| 待っているエージェントを探す | `prefix a`（blocked が先頭） | 一覧を見る（常時表示） |
+| 待っているエージェントを探す | `prefix a`（サイドバー）か `prefix C-a`（popup）。待っているエージェントがいれば、開いたときにそこを選んでいる。`Tab` で次の待ちへ | 一覧を見る（常時表示） |
 | エージェントが何の作業をしているかを知る | `ws list` と `ws ui` のエージェントの行は、セッションのタイトル（会話の記録 `~/.claude/projects/<cwd>/<claudeSessionId>.jsonl` から読む。`/rename` で付けた名前（最後の `custom-title` の行）があればそれを、無ければ Claude Code が自動で付けたタイトル（最後の `ai-title` の行））を、エージェントの名前の代わりに出す。`ws list --json` ではエージェントの `title`。タイトルがまだ無いエージェントは、今までどおり名前を出す。`ws go`・`ws stop` に渡す名前と、停止の確認の文は、タイトルではなく名前のまま | agent-board のエージェントの行も同じ（アドレスとタイトル） |
 | 待っている・終わったエージェントを通知で知る | — | agent-board が、エージェントが blocked（ユーザーを待っている）か done（見ていない間に終わった）に変わったとき、または working から idle に変わったとき（作業が終わった）に macOS の通知を出す。done から idle（見たので Herdr が戻した）と、起動直後に idle で現れたときは出さない。題名は「リポジトリ (ブランチ) が終わりました／待っています」、副題は最後の依頼、本文は返答の冒頭の 3 行（Claude Code の会話の記録 `~/.claude/projects/<cwd>/<claudeSessionId>.jsonl` の末尾から読む）。`terminal-notifier`（`brew install terminal-notifier`。システム設定 > 通知で許可し、スタイルを持続にすると消えずに残る）があれば、通知のクリックで `ws go <エージェント> --from-app` を実行し、tmux の会話ペインへ移る。無いか失敗したときは `osascript` で出す（スクリプトエディタからの通知になり、クリックしても移らない）。最後の通知で試したコマンドと結果は `~/.cache/herdr-tools/notify.log` に残す。Herdr app のウィンドウが前にあるときは、Herdr app のトーストに任せて出さない。agent-board が画面にあるときだけ動く |
 | 注意が要るエージェントを次へ巡回する | `prefix b`、または Ghostty の `ctrl+alt+shift+j`（`ws next`）。列は blocked → done → idle の順で、同じ status の中は status になった時刻が新しい順（working は入れない）。3 秒以内に続けて押すと前回の続き（前回の列のエージェントが全員外れていたら今の列の先頭から）、間が空くと先頭から。無ければステータス行に表示 | `ctrl+alt+shift+j`（`ws next --from-app`） |
 | サイドバーの並び順でペインを移る | skhd の `shift+alt+j`（1 つ下）と `shift+alt+k`（1 つ上）（`ws step --from-app`、`ws step --prev --from-app`）。エージェントとペインの行が対象で、worktree の行（tmux セッション）と、mod で畳んだ workspace の中は飛ばす | 同じ（skhd のキー） |
 | 同じ列を後ろへ巡回する | `prefix B`、または Ghostty の `ctrl+alt+shift+k`（`ws next --prev`） | `ctrl+alt+shift+k`（`ws next --prev --from-app`） |
 | そのエージェントと話す | 一覧で `Enter` → 会話ペインへ | クリック → Ghostty の会話ペインへ |
-| 一覧をキーで操作する | 一覧で `j` / `k`（↓ / ↑）で選び、`Enter` 移動、`n` ＋ claude、`R` 再開、`s` 停止・削除、`x` セッションを閉じる（停止と閉じるは y で確かめる） | ボードを一度クリックしてから `j` / `k`（↓ / ↑）で選び、`Enter` 移動、`n` ＋ claude、`R` 再開、`s` 停止・削除、`x` セッションを閉じる（停止と閉じるは確認のダイアログを出す）。選んだ行は濃い黄色、今いるペイン（会話ペインならそのエージェント）の行は薄い黄色で示す |
+| 一覧をキーで操作する | 下の「一覧（`ws sidebar`・`ws ui`）」を参照 | ボードを一度クリックしてから `j` / `k`（↓ / ↑）で選び、`Enter` 移動、`n` ＋ claude、`R` 再開、`s` 停止・削除、`x` セッションを閉じる（停止と閉じるは確認のダイアログを出す）。選んだ行は濃い黄色、今いるペイン（会話ペインならそのエージェント）の行は薄い黄色で示す |
 | tmux のペインへ移動する | 一覧で worktree の下のペインの行（実行中のコマンド名。会話ペインと死んだペインは出ない）を `j` / `k` で選び `Enter`。または `ws go %12`。移動だけで、停止・閉じるは付かない | ペインの行をクリック（`Enter` でも移動） |
 | worktree のエージェントを全部並べる | `prefix A`（`ws panes`）。会話ペインが無ければ開き、別のウィンドウ・セッションにあればそのペインを agents ウィンドウへ集める | — |
 | 再起動後に続きをやる | 一覧で `R`（再開できる行に「R で再開」と出る）か `ws resume <agent>`。移動では再開しない | エージェントの再開ボタン（▶ のアイコン） |
@@ -146,7 +147,8 @@ ws edit <worktree> --file <path> [--client <name> | --from-app]
 ws pr <number> [<worktree>] [--no-go] [--client <name> | --from-app]
                                                  プルリクエストのブランチの worktree を用意して移る（下の「ws pr」を参照）
 ws changes [--json] <worktree>...               worktree ごとの変更量（下の「worktree の変更量」を参照）
-ws ui [--client <name>]                          tmux popup 用の対話一覧
+ws sidebar [--pane <pane_id>] [--width <n>]      対話一覧を、今のウィンドウの左端のペインに出しておく（下の「一覧」を参照）
+ws ui [--client <name>]                          対話一覧。popup では移動すると閉じ、ペインでは残る
 ws hook session-start                            Claude Code の SessionStart hook
 ws statusline [--quiet]                          Claude Code の statusLine。5h / 週の利用上限を記録して表示する
 ws prune [--dry-run] [--yes]                     場所が消えた worktree のセッションを閉じ、エージェントを確認のうえ終了
@@ -410,7 +412,33 @@ tmux で今いるペインの worktree のリポジトリについて、開い�
 - `gh` が無い・ログインしていない・GitHub のリポジトリではない・プルリクエストが 0 件のときは、それぞれの旨を一覧の代わりに出す（mod は壊れない）
 - ファイルの一覧は出さない（hunk の中でファイルを移れるため）
 
-`ws ui` のキー: `j`/`k`（↑↓）移動、`Enter` 移動、`n` 新規エージェント、`R` 再開、`a` 全 worktree の表示切替、`r` 再読込、`q`/`Esc` 閉じる。
+### 一覧（`ws sidebar`・`ws ui`）
+
+同じ一覧を、2 通りの置き方で使う。
+
+- **サイドバー**（`prefix a` = `ws sidebar`）: 左端のペインに出しておく。`Enter` で移っても閉じず、移った先のウィンドウについてくる
+  （`ws go`・`ws next`・`ws step` での移動にもついてくる。`prefix l` など tmux のキーで移ったときは、`prefix a` で持ってくる）。
+  もう一度 `prefix a` か `Esc` で元のペインへ戻り、`q` で閉じる。離れたウィンドウは、出す前の並びに戻す。
+  幅は 42 桁（`--width` で変える）で、手で変えた幅は覚える。端末の大きさが変わっても幅は保つ
+- **popup**（`prefix C-a` = `ws ui`）: 大きく開いて選び、移ると閉じる。幅が 100 桁以上なら、右に会話ペインのプレビューを出す
+
+| キー | 動作 |
+| --- | --- |
+| `j` `k` `↓` `↑` `C-j` `C-k` | 1 行ずつ動く |
+| `J` `K` | 次・前の workspace へ |
+| `Tab` `S-Tab` | 次・前の待っているエージェント（入力待ち・エラー・完了）へ |
+| `C-d` `C-u` `g` `G` | 半画面ずつ、先頭、末尾 |
+| `/` | 絞り込み。空白で区切った語のすべてに当てはまる行（リポジトリ・ブランチ・タイトル・状態・コマンド名）を残す。`Enter` でそのまま移り、`Esc` で解く |
+| `Enter` | そこへ移る |
+| `n` `R` `s` `x` | claude を起動、再開、停止・削除、tmux セッションを閉じる（停止と閉じるは `y` で確かめる） |
+| `a` `r` `?` | 全 worktree の表示の切り替え、読み直し、キーの一覧 |
+
+決めたこと:
+
+- **並びは固定**（名前順。本体の worktree が先）。status が変わるたびに並べ替えると、選ぼうとした行がカーソルの下から逃げる。急ぐものへは `Tab` で飛ぶ
+- **fzf は使わない**。fzf は文字のキーがすべて入力になり、`n` `s` `x` `R` の 1 打の操作や、開いたままの自動更新と両立しない。絞り込みとプレビューだけを取り入れた
+- サイドバーにいる間は、直前にいたペインを「今いる行」とみなす。サイドバー自身はペインの一覧に出さない（ペインの印は `@ws_sidebar`）
+- vim-tmux-navigator の `C-j` / `C-k` を使っているときは、サイドバーへ通す設定が要る（`tmux/config/tmux.conf` の注記）
 core のイベント（`events.subscribe`）で自動更新し、tmux 側の変化は3秒おきに拾う。
 
 ### ws go の判断
@@ -472,7 +500,7 @@ bind-key -n 'C-\' if-shell "$is_vim" 'send-keys C-\\' 'select-pane -l'
 `ws statusline` は、statusLine に渡される `context_window.used_percentage` を、自分の端末（`$HC_TERMINAL_ID`）の
 `claude.context` ラベルに記録する（整数の % が変わったときだけ）。一覧ではエージェントの行に出す。
 
-- tmux（`ws list`・popup）: `ctx 42%`
+- tmux: `ws list` は `ctx 42%`。一覧（`ws ui`）は選んだ行の詳細に出し、行には 90% 以上のときだけ出す
 - Herdr app の mod: 利用上限と同じ円グラフ（マウスを乗せると `context 42%`）
 
 利用上限と同じく、70% 以上で強調、90% 以上で警告の色。セッションの開始直後（値が null）、終了した端末、
@@ -526,7 +554,7 @@ Claude Code は statusLine のコマンドに `rate_limits.five_hour` / `rate_li
 `ws statusline` がそれを herdr-core のドキュメント `claude-usage` に記録し（値が変わったときだけ）、
 先頭に、消費した割合とリセットまでの残り時間を出す。
 並びは 5時間枠 → 週の枠で、ラベルは付けない。週の残り時間は分を省く。
-- `ws list`・popup（`prefix a`）: `24% 0d 2h 14m  41% 3d 5h`
+- `ws list`: `24% 0d 2h 14m  41% 3d 5h`。一覧（`ws ui`）は棒と %（幅があれば残り時間も）
 - Herdr app の mod: `◔ 0d 2h 14m  ◕ 3d 5h` のように、% の代わりに円グラフ（太さ 2px のグレーの輪の上に、消費した割合ぶんの弧を重ねる。輪の内側は塗らない）。
   マウスを乗せると「5時間枠 24% 使用」と出る。
   弧は `bun run build:mod` が 1〜100% の SVG を `dist/mods/agent-board/pie/` に生成する
@@ -563,7 +591,7 @@ Herdr app で開いただけのシェルは出さない。
 
 | 状況 | 一覧に出ない理由 | 対処 |
 | --- | --- | --- |
-| tmux のペインや Ghostty で直接 `claude` を起動した | herdr-core の端末ではないので、herdr-core が知らない | `ws new`（tmux の popup なら `n`）か、Herdr app のタブから起動する |
+| tmux のペインや Ghostty で直接 `claude` を起動した | herdr-core の端末ではないので、herdr-core が知らない | `ws new`（tmux の一覧なら `n`）か、Herdr app のタブから起動する |
 | herdr-core の端末で起動したが、最初の応答の前 | 状態の報告も会話IDの記録もまだ無い | 最初のメッセージを送るか、SessionStart hook を設定する（起動直後にラベルが付く） |
 | SessionStart hook を設定していない、または hook から `ws` が見つからない | 会話IDのラベルが付かない。状態の報告も無ければ出ない | `~/.claude/settings.json` の hook を確かめ、`ws` を PATH に置く。`WS_DEBUG=1` で hook の結果が stderr に出る |
 | hook から `$HC_TERMINAL_ID` が見えない | 自分の端末が分からず、ラベルを付けられない | 実機確認項目。見えなければ hook は何もしない |

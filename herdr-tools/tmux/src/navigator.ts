@@ -11,6 +11,7 @@ import { HUNK_SIDEBAR_OPTION, HUNK_WINDOW, planHunk, type HunkSource } from "./p
 import { editSocketPath, editWindowName, planEdit, serverEditorBin, SHARED_EDIT_WINDOW } from "./plans/edit";
 import { HunkCli } from "./hunk-cli";
 import { toListJson } from "./list-json";
+import { Sidebar } from "./sidebar";
 import { goRefOf, rowIdOfPane, sidebarItems, stepFrom, steppableItems } from "./sidebar-order";
 import { readCollapsed, readCycleRecord, writeCycleRecord } from "./step-state";
 import { indexTmux, isPaneId, sessionPaths } from "./tmux-index";
@@ -39,13 +40,16 @@ interface GoOptions {
 
 export class TmuxNavigator {
   private readonly cwdWhenMissing = homedir();
+  readonly sidebar: Sidebar;
 
   constructor(
     readonly core: WsCore,
     readonly tmux = new TmuxServer(),
     private readonly env: Record<string, string | undefined> = process.env,
     private readonly hunk = new HunkCli(),
-  ) {}
+  ) {
+    this.sidebar = new Sidebar(tmux);
+  }
 
   /** worktree の差分を hunk で開く。hunk のセッションがあれば中身を入れ替え、無ければ tmux セッションの hunk ウィンドウで起動し、file があればそこへ移る */
   async openInHunk(path: string, opts: { source: HunkSource; file?: string; client?: string; fromApp?: boolean; sidebar?: boolean; noFocus?: boolean }) {
@@ -142,7 +146,11 @@ export class TmuxNavigator {
   async go(target: Resolved | PaneTarget, view: TmuxView, opts: GoOptions = {}) {
     const client = await this.clientToMove(opts);
     const steps = planGo(target, view.idx, { client, fromApp: !!opts.fromApp, cwdWhenMissing: this.cwdWhenMissing });
-    if (!opts.dryRun) for (const step of steps) await this.run(step);
+    if (opts.dryRun) return steps;
+    const sidebar = client.kind === "switch" ? await this.sidebar.shownTo(client.name) : undefined;
+    for (const step of steps) await this.run(step);
+    // 移動は済んでいるので、サイドバーを連れていけなくても失敗にしない
+    if (sidebar && client.kind === "switch") await this.sidebar.follow(sidebar, client.name).catch(() => {});
     return steps;
   }
 

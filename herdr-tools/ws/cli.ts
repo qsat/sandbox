@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { join, resolve as resolvePath } from "node:path";
 import { expandHome } from "@herdr-tools/utils/expand-home";
 import { agentsInMissingWorktrees, looksLikePath, prWorktreeMessage, worktreeCreatedMessage } from "@herdr-tools/ws-core";
-import { itemId, itemLabel, parseEditFile, parseHunkSource, renderText, runPopup, sessionsOfMissingWorktrees, toListJson, usageLine } from "@herdr-tools/tmux";
+import { itemId, itemLabel, parseEditFile, parseHunkSource, renderText, runUi, sessionsOfMissingWorktrees, toListJson, usageLine } from "@herdr-tools/tmux";
 import { composeFromEnv } from "./src/compose-from-env";
 import { readDefaultClaudeArgs } from "./src/read-default-claude-args";
 
@@ -42,7 +42,9 @@ const USAGE = `ws - エージェントを workspace > worktree > agent で一覧
   ws pr <number> [<worktree>] [--no-go] [--client <name> | --from-app]
                                                    プルリクエストのブランチの worktree を用意する（無ければ本体の横に作り、あれば早送りできるときだけ最新にする。エージェントは起動しない）。そのあと tmux セッションへ移る（--no-go で移らない）
   ws changes [--json] <worktree>...               worktree ごとの変更量（ベースブランチから分かれた点と作業ツリーの差の +/− 行数。未コミット・追跡されていないファイルも含む）
-  ws ui [--client <name>]                       tmux popup 用の対話一覧
+  ws sidebar [--pane <pane_id>] [--width <n>]      対話一覧を、今のウィンドウの左端のペインに出しておく。移動しても閉じず、ついてくる。
+                                                   もう出ていればそこへ移り、サイドバーの中で呼ぶと元のペインへ戻る（--width の既定は 42）
+  ws ui [--client <name>]                          対話一覧。popup では移動すると閉じ、ペインでは残る
   ws hook session-start                            Claude Code の SessionStart hook
   ws statusline [--quiet]                          Claude Code の statusLine。5h / 週の利用上限を記録して表示する
   ws prune [--dry-run] [--yes]                     場所が消えた worktree のセッション・エージェントを片付ける
@@ -60,7 +62,7 @@ claude の既定の引数:
 /** claude を起動・再開するコマンド。hook や statusline など、ほかのコマンドは設定ファイルを読まない（設定ファイルの誤りで止めない） */
 const COMMANDS_THAT_RUN_CLAUDE = new Set(["new", "create", "resume", "ui"]);
 
-const VALUE_FLAGS =new Set(["--client", "--pane", "--max", "--commit", "--file", "--pr", "--gh-commit", "--range", "--against", "--from", "--color"]);
+const VALUE_FLAGS =new Set(["--client", "--pane", "--max", "--commit", "--file", "--pr", "--gh-commit", "--range", "--against", "--from", "--color", "--width"]);
 
 function parseArgs(argv: string[]) {
   const positional: string[] = [];
@@ -98,6 +100,11 @@ const has = (p: Parsed, ...ks: string[]) => ks.some((k) => p.flags.has(k));
 
 function absolutePathFromCwd(p: string) {
   return resolvePath(process.cwd(), expandHome(p));
+}
+
+/** この ws をもう一度起動するコマンド（ビルドした単一バイナリなら自分自身、開発中は bun と cli.ts） */
+function thisProgram() {
+  return Bun.main.startsWith("/$bunfs/") ? [process.execPath] : [process.execPath, Bun.main];
 }
 
 async function readStdin() {
@@ -262,7 +269,19 @@ async function main(argv: string[]) {
       return 0;
     }
     case "ui": {
-      await runPopup(nav, { client: str(p, "--client") });
+      // tmux の popup の中には TMUX_PANE が無い。ペインで動いていれば、移動しても閉じずに残る
+      const pane = process.env.TMUX ? process.env.TMUX_PANE : undefined;
+      await runUi(nav, { client: str(p, "--client"), residentPane: pane });
+      if (pane) await nav.sidebar.close(pane);
+      return 0;
+    }
+    case "sidebar": {
+      const pane = str(p, "--pane") ?? process.env.TMUX_PANE;
+      if (!pane) throw new Error("--pane '#{pane_id}' を渡してください（tmux の外からは使えません）");
+      const widthRaw = str(p, "--width");
+      const width = widthRaw === undefined ? undefined : Number(widthRaw);
+      if (width !== undefined && (!Number.isInteger(width) || width < 20)) throw new Error(`--width には 20 以上の整数を指定してください: ${widthRaw}`);
+      await nav.sidebar.toggle({ paneId: pane, command: [...thisProgram(), "ui"], width });
       return 0;
     }
     case "hook": {
