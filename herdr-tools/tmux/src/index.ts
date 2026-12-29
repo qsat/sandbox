@@ -8,3 +8,4 @@ export { sessionsOfMissingWorktrees } from "./plans/prune";
 export { renderText, usageLine } from "./ui/rows";
 export { itemId, itemLabel } from "./sidebar-order";
 export { runUi } from "./ui/app";
+export type { AppTheme } from "./ui/colors";

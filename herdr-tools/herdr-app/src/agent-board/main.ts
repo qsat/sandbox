@@ -12,6 +12,7 @@ import { watchTmuxFocus } from "../shared/tmux-focus";
 import { FOCUS_COMMAND, FOCUS_MOVE_KEY, moveFocus } from "../shared/focus-move";
 import type { Tag } from "@herdr-tools/utils/tag";
 import type { ListedTree } from "@herdr-tools/tmux/list-json";
+import { BOARD_COLORS } from "@herdr-tools/utils/board-colors";
 import { usageSegments } from "@herdr-tools/utils/usage-segments";
 import { isJustDone, boardRows, changeTargets, EMPTY_LIST, nextList, parseChanges, type ChangeAmount, keyActionFor, moveSelection, rowId, toggleCollapsed, wsArgsFor, type BoardAction, type BoardRow, type LiveTerminal, wsArgsForModCommand } from "./board";
 
@@ -34,8 +35,8 @@ const PROCESS_INDENT = 42;
 /** エージェントの行の状態のアイコンを置く位置（行の左端から）。名前（PROCESS_INDENT）の左の字下げの中に、> の右に並べる */
 const STATUS_MARK_LEFT = 24;
 /** card の先頭の、リポジトリ名の行の背景 */
-const REPOSITORY_HEADER_BG: Color = "#b48cff26";
-const CURRENT_PANE_BG: Color = "#2dd4bf33";
+const REPOSITORY_HEADER_BG: Color = BOARD_COLORS.repositoryHeaderBg;
+const CURRENT_PANE_BG: Color = BOARD_COLORS.currentPaneBg;
 const PIE_SIZE = 12;
 /** 円グラフの下地のグレーの輪の不透明度（テーマの dim の色を 40% 薄くする） */
 const TRACK_OPACITY = 0.6;
@@ -81,7 +82,7 @@ function liveTerminals(): LiveTerminal[] {
 }
 
 /** done（見ていない間に終わった）のエージェントの色。テーマの done は青で、card の紫の中で浮くので、紫にそろえる */
-const DONE_COLOR: Color = "#c4a3ff";
+const DONE_COLOR: Color = BOARD_COLORS.done;
 
 function statusColor(t: Theme, status: string) {
   return status === "error" ? t.ansi1 : status === "done" ? DONE_COLOR : ((t as Record<string, Color>)[status] ?? t.unknown);
@@ -94,7 +95,7 @@ const DONE_NOTICE_FRAME_MS = 300;
 /** done になった直後の点滅を止めるために、描き直しが要るかを確かめる間隔（ミリ秒） */
 const DONE_NOTICE_CHECK_MS = 1000;
 /** done のアイコンの不透明度（直後の 10 秒間の点滅が終わった後） */
-const DONE_OPACITY = 0.3;
+const DONE_OPACITY = BOARD_COLORS.doneOpacity;
 const HOURGLASS_SIZE = 12;
 /** working の砂時計が、濃い → 薄い → 濃いと 1 往復する時間（ミリ秒） */
 const WORKING_BLINK_MS = 1200;

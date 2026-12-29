@@ -26,6 +26,12 @@ const COMMON: Record<string, Action> = {
 const LIST: Record<string, Action> = {
   k: "up",
   j: "down",
+  h: "prevInRow",
+  l: "nextInRow",
+  [`${ESC}[D`]: "prevInRow",
+  [`${ESC}OD`]: "prevInRow",
+  [`${ESC}[C`]: "nextInRow",
+  [`${ESC}OC`]: "nextInRow",
   K: "prevWorkspace",
   J: "nextWorkspace",
   g: "first",
@@ -53,6 +59,7 @@ const FILTER: Record<string, Action> = {
 
 export type Action =
   | "up" | "down" | "first" | "last" | "pageUp" | "pageDown"
+  | "prevInRow" | "nextInRow"
   | "nextWorkspace" | "prevWorkspace" | "nextWaiting" | "prevWaiting"
   | "go" | "new" | "resume" | "stop" | "closeSession" | "toggleAll" | "toggleExpanded" | "reload"
   | "filter" | "eraseChar" | "eraseWord" | "eraseAll"

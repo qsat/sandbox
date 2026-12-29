@@ -46,7 +46,7 @@ ui_drive() {
   : >"$out"
   {
     trap '' PIPE # ui が先に閉じたあとに送るキーは捨てる
-    wait_out "$out" 'api-feat-auth'
+    wait_out "$out" 'feat-auth'
     for item in "$@"; do
       case "$item" in
         wait:*) wait_out "$out" "${item#wait:}" ;;
@@ -280,8 +280,8 @@ echo "ui（pty で開いてキー操作）"
 ws go "$API" --client "$CLIENT"
 UI="$TMP/ui.out"
 # Enter のあとに q も送る: Enter が効かなくても ui が閉じ、止まらずに次の check の失敗として出る
-ui_drive "$UI" /feat-auth $'\r' sleep:1 q
-check "一覧に worktree とエージェントが出る" "$(out_has "$UI" 'api-feat-auth' && echo 1 || echo 0)" "1"
+ui_drive "$UI" p wait:api-feat-auth /feat-auth $'\r' sleep:1 q
+check "p の詳しい表示に、エージェントの名前が出る" "$(out_has "$UI" 'api-feat-auth' && echo 1 || echo 0)" "1"
 check "絞り込んで Enter → そこへ移動して閉じる" "$(client_session)" "api=feat-auth"
 UI_EXIT=0
 ui_drive "$UI" jjq || UI_EXIT=$?
@@ -305,11 +305,13 @@ SIDE="$(side_pane)"
 check "左端に、高さいっぱいで開いてフォーカスを移す" "$(t display-message -p -t "$SIDE" '#{pane_left} #{==:#{pane_height},#{window_height}} #{pane_active}')" "0 1 1"
 check "サイドバーはペインの一覧に出さない" "$(ws list --json | jq --arg p "$SIDE" '[.workspaces[].worktrees[].tmux.panes[] | select(.paneId==$p)] | length')" "0"
 check "サイドバーにいる間も、今いる行は直前のペイン" "$(current_row)" "pane:$API_PANE"
-until_ok side_shows 'api-feat-auth'
+until_ok side_shows 'feat-auth'
 ws sidebar --pane "$SIDE"
 check "サイドバーの中で呼ぶと、出したまま元のペインへ戻る" "$(client_at '#{pane_id}') $(side_pane)" "$API_PANE $SIDE"
 ws sidebar --pane "$API_PANE"
 check "もう一度呼ぶと、開き直さずそこへ移る" "$(client_at '#{pane_id}')" "$SIDE"
+side_view() { t capture-pane -p -t "$SIDE"; }
+check "worktree を 1 行にまとめ、エージェントのタイトルは一覧に並べない" "$(side_view | grep -c 'feat-auth')" "1"
 t send-keys -t "$SIDE" / feat-auth Enter
 until_ok side_followed api=feat-auth
 check "Enter で移っても閉じず、移った先についてくる" "$(client_session) $(side_pane) $(side_window)" "api=feat-auth $SIDE $(client_at '#{window_id}')"

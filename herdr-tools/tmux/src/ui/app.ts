@@ -1,11 +1,11 @@
-import { mkdirSync, readdirSync, watch, type FSWatcher } from "node:fs";
+import { mkdirSync, watch, type FSWatcher } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { agentDisplayName } from "@herdr-tools/utils/agent-display-name";
 import { basename } from "@herdr-tools/utils/basename";
 import type { TmuxNavigator } from "../navigator";
-import { boardRows, countByStatus, currentIndex, initialSelection, isSelectable, moveBy, moveToWaiting, moveToWorkspace, reselect, type SelectableRow } from "./board";
-import { repositoryIcon, type Icon } from "./icons";
+import { agentAt, boardRows, countByStatus, currentCursor, cursorAt, initialCursor, isSelectable, moveBy, moveInRow, moveToWaiting, moveToWorkspace, reselect, type Cursor } from "./board";
+import { boardColors, type AppTheme } from "./colors";
 import { actionOf, isPrintable, splitKeys, type Action } from "./keys";
 import { capturedLines } from "./screen";
 import { isWide, renderScreen, type Screen } from "./view";
@@ -41,26 +41,13 @@ function watchTmuxFocus(onChange: () => void): FSWatcher | undefined {
  * - residentPane なし（popup）: 移動すると閉じる
  * - residentPane あり（ペイン）: 移動しても閉じない。Esc で元のペインへ戻り、q で閉じる
  */
-export async function runUi(nav: TmuxNavigator, opts: { client?: string; residentPane?: string }) {
+export async function runUi(nav: TmuxNavigator, opts: { client?: string; residentPane?: string; theme: AppTheme }) {
   const out = process.stdout;
   const stdin = process.stdin;
   if (!stdin.isTTY) throw new Error("ws ui は端末（tmux のペインか popup）から実行してください");
 
   let view: View | undefined;
-  const icons = new Map<string, Icon>();
-  /** リポジトリのアイコン。直下のファイル名を見るだけで、開いている間は覚えておく */
-  const iconOf = (path: string) => {
-    const known = icons.get(path);
-    if (known) return known;
-    let files: string[] = [];
-    try {
-      files = readdirSync(path);
-    } catch {}
-    const icon = repositoryIcon(files);
-    icons.set(path, icon);
-    return icon;
-  };
-  const s: Screen = { rows: [], sel: 0, top: 0, query: "", filtering: false, focused: true, resident: !!opts.residentPane, all: false, expanded: false, iconOf, help: false, loaded: false, counts: [], usage: {}, preview: [], nowMs: Date.now() };
+  const s: Screen = { colors: boardColors(opts.theme), rows: [], at: { row: 0 }, top: 0, query: "", filtering: false, focused: true, resident: !!opts.residentPane, all: false, expanded: false, help: false, loaded: false, counts: [], usage: {}, preview: [], nowMs: Date.now() };
   let pageSize = 10;
   let windowWidth: number | undefined;
   let painted: string[] = [];
@@ -73,9 +60,10 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
 
   const size = () => ({ columns: out.columns || 80, rows: out.rows || 24 });
   const selected = () => {
-    const r = s.rows[s.sel];
+    const r = s.rows[s.at.row];
     return isSelectable(r) ? r : undefined;
   };
+  const selectedAgent = () => agentAt(selected(), s.at.ref);
 
   /** 変わった行だけを書く */
   const render = () => {
@@ -103,16 +91,18 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
   let previewTimer: ReturnType<typeof setTimeout> | undefined;
   const loadPreview = async () => {
     const r = selected();
-    const pane = !isWide(size()) || !r ? undefined : r.kind === "pane" ? r.ref : r.kind === "worktree" ? r.paneIds[0] : r.kind === "agent" ? view?.idx.panesOf(r.agent.id)[0]?.paneId : undefined;
-    const lines = pane ? capturedLines(await nav.tmux.capture(pane)) : r?.kind === "agent" ? ["", `${ESC}[90m会話ペインはまだありません（Enter で開きます）${ESC}[0m`] : [];
-    if (selected()?.ref !== r?.ref) return;
+    const { ref } = s.at;
+    const agent = selectedAgent();
+    const pane = !isWide(size()) || !r ? undefined : agent ? view?.idx.panesOf(agent.id)[0]?.paneId : r.kind === "pane" ? r.ref : r.kind === "worktree" ? r.paneIds[0] : undefined;
+    const lines = pane ? capturedLines(await nav.tmux.capture(pane)) : agent ? ["", s.colors.dim("会話ペインはまだありません（Enter で開きます）")] : [];
+    if (s.at.ref !== ref) return;
     s.preview = lines;
     render();
   };
 
-  const select = (index: number) => {
-    s.sel = index;
-    const ref = selected()?.ref;
+  const select = (at: Cursor) => {
+    s.at = at;
+    const { ref } = at;
     if (ref === previewOf) return;
     previewOf = ref;
     s.preview = [];
@@ -124,11 +114,11 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
 
   const setQuery = (query: string) => {
     if (!view) return;
-    const before = { ref: selected()?.ref, index: s.sel };
+    const before = s.at;
     s.query = query;
     s.rows = rowsNow();
     // 打っている間は、いちばん上の当てはまる行。絞り込みをやめたら、選んでいた行のまま全体に戻す
-    select(query ? moveBy(s.rows, 0, 0) : reselect(s.rows, before));
+    select(query ? cursorAt(s.rows, moveBy(s.rows, 0, 0)) : reselect(s.rows, before));
   };
 
   const reload = async () => {
@@ -142,17 +132,16 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
       const next = await nav.view({ allEntries: all });
       if (opts.residentPane) windowWidth = await nav.sidebar.settleWidth(opts.residentPane, windowWidth).catch(() => windowWidth);
       // 読んでいる間にカーソルが動いていることがあるので、選択は読み終わった今のものを使う
-      const before = { ref: selected()?.ref, index: s.sel };
-      const currentBefore = s.rows[currentIndex(s.rows) ?? -1];
+      const before = s.at;
+      const currentBefore = currentCursor(s.rows)?.ref;
       view = next;
       s.rows = rowsNow();
       s.counts = countByStatus(next.snap.tree);
       s.usage = next.snap.usage;
-      const current = currentIndex(s.rows);
-      const moved = current !== undefined && (s.rows[current] as SelectableRow).ref !== (isSelectable(currentBefore) ? currentBefore.ref : undefined);
-      // 操作していない間は、今いる場所にカーソルを付いていかせる
-      if (!s.loaded) select(initialSelection(s.rows));
-      else if (!s.focused && moved) select(current);
+      const current = currentCursor(s.rows);
+            // 操作していない間は、今いる場所にカーソルを付いていかせる
+      if (!s.loaded) select(initialCursor(s.rows));
+      else if (!s.focused && current && current.ref !== currentBefore) select(current);
       else select(reselect(s.rows, before));
       s.loaded = true;
       void loadPreview();
@@ -268,27 +257,33 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
 
     const perform = (action: Action) => {
       const r = selected();
+      const agent = selectedAgent();
+      const toRow = (row: number) => (row === s.at.row ? undefined : select(cursorAt(s.rows, row)));
       switch (action) {
         case "up":
-          return select(moveBy(s.rows, s.sel, -1));
+          return toRow(moveBy(s.rows, s.at.row, -1));
         case "down":
-          return select(moveBy(s.rows, s.sel, 1));
+          return toRow(moveBy(s.rows, s.at.row, 1));
         case "first":
-          return select(moveBy(s.rows, 0, 0));
+          return toRow(moveBy(s.rows, 0, 0));
         case "last":
-          return select(moveBy(s.rows, s.rows.length, 0));
+          return toRow(moveBy(s.rows, s.rows.length, 0));
         case "pageUp":
-          return select(moveBy(s.rows, s.sel, -Math.ceil(pageSize / 2)));
+          return toRow(moveBy(s.rows, s.at.row, -Math.ceil(pageSize / 2)));
         case "pageDown":
-          return select(moveBy(s.rows, s.sel, Math.ceil(pageSize / 2)));
+          return toRow(moveBy(s.rows, s.at.row, Math.ceil(pageSize / 2)));
+        case "prevInRow":
+          return select(moveInRow(s.rows, s.at, -1));
+        case "nextInRow":
+          return select(moveInRow(s.rows, s.at, 1));
         case "nextWorkspace":
-          return select(moveToWorkspace(s.rows, s.sel, 1));
+          return toRow(moveToWorkspace(s.rows, s.at.row, 1));
         case "prevWorkspace":
-          return select(moveToWorkspace(s.rows, s.sel, -1));
+          return toRow(moveToWorkspace(s.rows, s.at.row, -1));
         case "nextWaiting":
-          return select(moveToWaiting(s.rows, s.sel, 1));
+          return select(moveToWaiting(s.rows, s.at, 1));
         case "prevWaiting":
-          return select(moveToWaiting(s.rows, s.sel, -1));
+          return select(moveToWaiting(s.rows, s.at, -1));
         case "filter":
           s.filtering = true;
           return;
@@ -315,24 +310,23 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
           s.all = !s.all;
           return void reload();
         case "toggleExpanded": {
-          const before = { ref: selected()?.ref, index: s.sel };
+          const before = s.at;
           s.expanded = !s.expanded;
           s.rows = rowsNow();
           return select(reselect(s.rows, before));
         }
         case "go":
-          return r && void goWith(() => nav.goRef(r.ref, { client: opts.client }));
+          return r && void goWith(() => nav.goRef(s.at.ref ?? r.ref, { client: opts.client }));
         case "new":
           return r && r.kind !== "pane" ? void goWith(() => nav.startAgentAndGo(r.worktree.path, {}, { client: opts.client })) : undefined;
         case "resume":
-          if (r?.kind !== "agent") return;
+          if (!agent) return;
           return void act(async () => {
-            const res = await nav.core.resume(r.agent.id);
-            return res.resumed ? `再開しました: ${r.agent.id}` : `再開不要: ${res.reason}`;
+            const res = await nav.core.resume(agent.id);
+            return res.resumed ? `再開しました: ${agent.id}` : `再開不要: ${res.reason}`;
           });
         case "stop": {
-          if (r?.kind !== "agent") return;
-          const { agent } = r;
+          if (!agent) return;
           const verb = agent.alive ? "停止" : "削除";
           return ask(`${agentDisplayName(agent)} を${verb}しますか？`, async () => {
             const res = await nav.core.stopAgent(agent.id);

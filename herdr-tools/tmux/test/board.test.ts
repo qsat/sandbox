@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { buildTree, makeLocator, type AgentRecord, type PathInspection } from "@herdr-tools/ws-core";
 import { indexTmux } from "../src/tmux-index";
-import { boardRows, currentIndex, initialSelection, isSelectable, moveBy, moveToWaiting, moveToWorkspace, reselect, scrollTo, type BoardRow } from "../src/ui/board";
-import { commandIcon, ICON, repositoryIcon, statusGlyph } from "../src/ui/icons";
+import { boardRows, currentCursor, cursorAt, initialCursor, isSelectable, moveBy, moveInRow, moveToWaiting, moveToWorkspace, reselect, scrollTo, type BoardRow } from "../src/ui/board";
+import { boardColors } from "../src/ui/colors";
+import { commandIcon, ICON, statusGlyph } from "../src/ui/icons";
 import { visibleWidth } from "../src/ui/screen";
 import { renderScreen, type Screen } from "../src/ui/view";
 
@@ -26,25 +27,27 @@ function board(agents: AgentRecord[], query = "", { expanded = false, more = [] 
 }
 const AGENTS = [agent("t1", A, "working", { title: "ログインを直す" }), agent("t2", B, "idle"), agent("t3", B, "blocked")];
 const rows = board(AGENTS);
+const detailed = board(AGENTS, "", { expanded: true });
 const refs = (xs: BoardRow[]) => xs.map((r) => ("ref" in r ? r.ref : r.kind));
 
 describe("行の並び", () => {
-  test("worktree が 1 つなら見出しと 1 行にし、ペインは worktree の行にまとめる", () => {
-    expect(refs(rows)).toEqual([A, "t1", B, "t2", "t3"]);
-    expect(rows[0]).toMatchObject({ repository: { workspace: { path: A } }, commands: ["nvim"], current: true });
+  test("worktree ごとに 1 行にし、エージェントは行の中にまとめる。worktree が 1 つなら見出しも兼ねる", () => {
+    expect(refs(rows)).toEqual([A, B]);
+    expect(rows[1]).toMatchObject({ repository: { workspace: { path: B } }, agents: [{ id: "t2" }, { id: "t3" }] });
   });
-  test("使っていない worktree は数だけにし、広げるとペインと一緒に出す", () => {
+  test("使っていない worktree は数だけにし、詳しい表示ではエージェント・ペインと一緒に行にする", () => {
     const more = [{ path: "/g/wt/idle", exists: true, toplevel: "/g/wt/idle", commonDir: `${A}/.git`, branch: "idle" }];
-    const compact = board(AGENTS, "", { more });
-    expect(refs(compact)).toEqual(refs(rows));
-    expect(compact[0]).toMatchObject({ repository: { hidden: 1 } });
+    expect(refs(board(AGENTS, "", { more }))).toEqual([A, B]);
+    expect(board(AGENTS, "", { more })[0]).toMatchObject({ repository: { hidden: 1 } });
     const all = board(AGENTS, "", { more, expanded: true });
     expect(refs(all)).toEqual(["workspace", A, "t1", "%2", "/g/wt/idle", B, "t2", "t3"]);
-    expect(currentIndex(all)).toBe(3);
+    expect(currentCursor(all)).toEqual({ row: 3, ref: "%2" });
     expect(refs(board(AGENTS, "idle", { more }))).toContain("/g/wt/idle");
   });
   test("status が変わっても並びは変わらない（カーソルの下から行が逃げない）", () => {
-    expect(refs(board(AGENTS.map((a) => ({ ...a, status: a.id === "t2" ? ("blocked" as const) : ("working" as const) }))))).toEqual(refs(rows));
+    const changed = board(AGENTS.map((a) => ({ ...a, status: a.id === "t2" ? ("blocked" as const) : ("working" as const) })));
+    expect(refs(changed)).toEqual(refs(rows));
+    expect(changed[1]).toMatchObject({ agents: [{ id: "t2" }, { id: "t3" }] });
   });
 });
 
@@ -54,31 +57,45 @@ describe("カーソル", () => {
     expect(refs(many)).toEqual([A, "t1", "%2", "workspace", B, "t2", "t3", "/g/wt/c"]);
     expect(moveBy(many, 2, 1)).toBe(4);
     expect(moveBy(many, 4, -1)).toBe(2);
-    expect(moveBy(rows, 0, -1)).toBe(0);
-    expect(moveBy(rows, 0, 99)).toBe(4);
+    expect(moveBy(many, 0, -1)).toBe(0);
+    expect(moveBy(many, 0, 99)).toBe(7);
     expect(moveBy([], 0, 1)).toBe(0);
   });
-  test("workspace ごとに動く。前へは、途中ならまず今の workspace の先頭", () => {
-    expect(moveToWorkspace(rows, 1, 1)).toBe(2);
-    expect(moveToWorkspace(rows, 4, -1)).toBe(2);
-    expect(moveToWorkspace(rows, 2, -1)).toBe(0);
+  test("行に来たら、いちばん急ぐエージェントを指す。いなければ worktree", () => {
+    expect(cursorAt(rows, 1)).toEqual({ row: 1, ref: "t3" });
+    expect(cursorAt(board([]), 0)).toEqual({ row: 0, ref: A });
+    expect(cursorAt(board([agent("t1", A, "blocked", { alive: false }), agent("t2", A, "idle")]), 0).ref).toBe("t2");
+    expect(cursorAt([], 0)).toEqual({ row: 0 });
   });
-  test("待っているエージェントへ飛び、端で回る。再開できるものと終わったものには止まらない", () => {
-    const xs = board([agent("t1", A, "done"), agent("t2", B, "blocked", { alive: false }), agent("t3", B, "blocked"), agent("t4", B, "blocked", { programLost: true, claudeSessionId: "s" })]);
-    const [t1, t3] = [refs(xs).indexOf("t1"), refs(xs).indexOf("t3")];
-    expect(moveToWaiting(xs, t1, 1)).toBe(t3);
-    expect(moveToWaiting(xs, t3, 1)).toBe(t1);
-    expect(moveToWaiting(xs, t1, -1)).toBe(t3);
-    expect(moveToWaiting(board([]), 1, 1)).toBe(1);
+  test("行の中では、worktree 自身とエージェントの間を左右に動き、端で止まる", () => {
+    expect(moveInRow(rows, { row: 1, ref: "t3" }, -1).ref).toBe("t2");
+    expect(moveInRow(rows, { row: 1, ref: "t2" }, -1).ref).toBe(B);
+    expect(moveInRow(rows, { row: 1, ref: B }, -1).ref).toBe(B);
+    expect(moveInRow(rows, { row: 1, ref: "t3" }, 1).ref).toBe("t3");
   });
-  test("開いたときは待っているエージェント、無ければ今いる行", () => {
-    expect(initialSelection(rows)).toBe(4);
-    expect(initialSelection(board([agent("t1", A, "working")]))).toBe(currentIndex(rows)!);
+  test("リポジトリごとに動く。前へは、途中ならまず今のリポジトリの先頭", () => {
+    expect(moveToWorkspace(detailed, 1, 1)).toBe(3);
+    expect(moveToWorkspace(detailed, 5, -1)).toBe(3);
+    expect(moveToWorkspace(detailed, 3, -1)).toBe(0);
   });
-  test("読み直しても同じ行を選び続け、消えていたら近くの行（先頭へ飛ばない）", () => {
-    const without = board([AGENTS[0]!, AGENTS[2]!]);
-    expect(reselect(without, { ref: "t3", index: 4 })).toBe(3);
-    expect(reselect(without, { ref: "gone", index: 4 })).toBe(3);
+  test("待っているエージェントへ飛び、同じ行の中も順に回る。再開できるものと終わったものには止まらない", () => {
+    const xs = board([agent("t1", A, "done"), agent("t2", B, "blocked", { alive: false }), agent("t3", B, "blocked"), agent("t4", B, "blocked", { programLost: true, claudeSessionId: "s" }), agent("t5", B, "error")]);
+    const [t1, t3, t5] = [{ row: 0, ref: "t1" }, { row: 1, ref: "t3" }, { row: 1, ref: "t5" }];
+    expect(moveToWaiting(xs, t1, 1)).toEqual(t3);
+    expect(moveToWaiting(xs, t3, 1)).toEqual(t5);
+    expect(moveToWaiting(xs, t5, 1)).toEqual(t1);
+    expect(moveToWaiting(xs, t1, -1)).toEqual(t5);
+    expect(moveToWaiting(board([]), { row: 1, ref: B }, 1)).toEqual({ row: 1, ref: B });
+  });
+  test("開いたときは待っているエージェント、無ければ今いるところ", () => {
+    expect(initialCursor(rows)).toEqual({ row: 1, ref: "t3" });
+    expect(initialCursor(board([agent("t1", A, "working")]))).toEqual({ row: 0, ref: A });
+  });
+  test("読み直しても、詳しい表示に切り替えても同じものを選び続け、消えていたら近くの行", () => {
+    expect(reselect(rows, { row: 0, ref: "t2" })).toEqual({ row: 1, ref: "t2" });
+    expect(reselect(detailed, { row: 1, ref: "t2" })).toEqual({ row: refs(detailed).indexOf("t2"), ref: "t2" });
+    expect(reselect(rows, { row: 2, ref: "%2" })).toEqual({ row: 0, ref: A });
+    expect(reselect(rows, { row: 9, ref: "gone" })).toEqual({ row: 1, ref: "t3" });
   });
   test("スクロールは端に近づいたときだけ動き、一覧の外へは出ない", () => {
     expect(scrollTo(0, 5, 30, 10)).toBe(0);
@@ -103,14 +120,16 @@ describe("絞り込み", () => {
   test("当てはまるものが無ければ空", () => expect(board(AGENTS, "zzz")).toEqual([]));
 });
 
+const THEME = { background: "#000000", foreground: "#eeeeee", muted: "#999999", dim: "#666666", accent: "#0000ff", border: "#ffffff18", selected: "#ffffff17", blocked: "#ff0000", working: "#ffff00", idle: "#666666", unknown: "#666666", ansi1: "#aa0000" };
+
 describe("画面", () => {
-  const screen: Screen = { rows, sel: 4, top: 0, query: "", filtering: false, focused: true, resident: true, all: false, expanded: false, iconOf: () => ({ icon: ICON.git, color: 1 }), help: false, loaded: true, counts: [{ status: "blocked", count: 1 }], usage: { fiveHour: { usedPercentage: 42, resetsAtEpochSec: 9000 } }, preview: ["\x1b[31m会話"], nowMs: 0 };
+  const screen: Screen = { colors: boardColors(THEME), rows, at: { row: 1, ref: "t3" }, top: 0, query: "", filtering: false, focused: true, resident: true, all: false, expanded: false, help: false, loaded: true, counts: [{ status: "blocked", count: 1 }], usage: { fiveHour: { usedPercentage: 42, resetsAtEpochSec: 9000 } }, preview: ["\x1b[31m会話"], nowMs: 0 };
   const plain = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "");
 
   test("どの大きさ・状態でも、行数と幅が画面ちょうどになる（はみ出すと表示が崩れる）", () => {
-    const states: Partial<Screen>[] = [{}, { expanded: true }, { help: true }, { filtering: true, query: "ログイン" }, { confirm: "とても長い質問".repeat(10) }, { message: { text: "とても長い失敗の理由".repeat(10), error: true } }, { rows: [], sel: 0 }];
-    for (const columns of [20, 41, 42, 99, 100, 160])
-      for (const r of [8, 23, 24, 50])
+    const states: Partial<Screen>[] = [{}, { expanded: true }, { help: true }, { filtering: true, query: "ログイン" }, { confirm: "とても長い質問".repeat(10) }, { message: { text: "とても長い失敗の理由".repeat(10), error: true } }, { message: { text: "済" } }, { rows: detailed, at: { row: 1, ref: "t1" } }, { rows: board(Array.from({ length: 9 }, (_, i) => agent(`t${i}`, A, "idle"))), at: { row: 0, ref: "t8" } }, { rows: [], at: { row: 0 } }];
+    for (const columns of [20, 28, 42, 99, 100, 160])
+      for (const r of [8, 11, 12, 50])
         for (const st of states) {
           const { lines } = renderScreen({ ...screen, ...st }, { columns, rows: r });
           expect(lines.length).toBe(r);
@@ -123,16 +142,26 @@ describe("画面", () => {
     expect(show(42)).not.toContain("会話");
     expect(show(160)).toContain("会話");
   });
-  test("リポジトリは名前だけを出し、持ち主で絞ったときは持ち主も出す", () => {
-    const line = (query: string) => plain(renderScreen({ ...screen, query, sel: 1 }, { columns: 42, rows: 30 }).lines.find((l) => plain(l).includes(ICON.git))!).replace("▎", "").trim();
-    expect(line("")).toMatch(new RegExp(`^${ICON.git}  a  ${ICON.branch}  main +${commandIcon("nvim")}$`));
-    expect(line("x/")).toStartWith(`${ICON.git}  x/a  `);
+  const line = (st: Partial<Screen>, text: string) => plain(renderScreen({ ...screen, ...st }, { columns: 28, rows: 30 }).lines.find((l) => plain(l).includes(text))!);
+  test("1 行に、リポジトリ・ブランチ・エージェントの印を出す。持ち主で絞ったときは持ち主も出す", () => {
+    expect(line({}, "▌b")).toMatch(new RegExp(`^▌b ${ICON.branch}  main +${statusGlyph("idle")} ${statusGlyph("blocked")} +$`));
+    expect(line({ query: "x/", rows: board(AGENTS, "x/"), at: { row: 9 } }, "x/a")).toStartWith(` x/a ${ICON.branch}  main`);
   });
-  test("リポジトリのアイコンは直下のファイルから決める。道具の設定より言語を優先", () => {
-    const of = (...files: string[]) => repositoryIcon(files).icon;
-    expect(of("package.json", "tsconfig.json")).toBe(of("tsconfig.json"));
-    expect(of("package.json", "Dockerfile", "pom.xml")).toBe(of("build.gradle.kts"));
-    expect(of("README.md")).toBe(ICON.git);
+  test("使っていない worktree の数は、ブランチ名が入りきらないなら省く", () => {
+    const more = (branch: string) => ["/g/wt/1", "/g/wt/2"].map((path) => ({ path, exists: true, toplevel: path, commonDir: `${A}/.git`, branch }));
+    const withHidden = board([agent("t1", A, "idle")], "", { more: more("x") });
+    expect(line({ rows: withHidden, at: { row: 9 } }, "main")).toContain("+2");
+    const long = withHidden.map((r) => (r.kind === "worktree" ? { ...r, worktree: { ...r.worktree, branch: "a-long-branch-name", isMain: false } } : r));
+    expect(renderScreen({ ...screen, rows: long, at: { row: 9 } }, { columns: 28, rows: 30 }).lines.map(plain).join("")).not.toContain("+2");
+  });
+  test("下の 2 行に、指しているエージェントの作業と状態を出す", () => {
+    const lines = renderScreen({ ...screen, rows: board([agent("t1", A, "blocked", { title: "ログイン", message: "許可しますか" })]), at: { row: 0, ref: "t1" } }, { columns: 28, rows: 30 }).lines.map(plain);
+    expect(lines.slice(-2).map((l) => l.trim())).toEqual(["ログイン", "入力待ち 許可しますか"]);
+  });
+  test("色はテーマから作り、半透明は背景に重ねた色にする", () => {
+    const c = boardColors(THEME);
+    expect(c.status("blocked")("x")).toBe("\x1b[1;38;2;255;0;0mx\x1b[0m");
+    expect(c.bg.selected).toBe("\x1b[48;2;46;51;0m");
   });
   test("アイコンはどれも 1 桁で、東アジアの曖昧な幅の文字を使わない", () => {
     const icons = [...Object.values(ICON), ...["blocked", "error", "done", "working", "idle", "?"].map(statusGlyph), ...["nvim", "node", "bun", "git", "zsh"].map(commandIcon)];

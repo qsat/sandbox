@@ -6,7 +6,6 @@ export const ICON = {
   branch: "\ue0a0",
   resume: "\uf01e",
   search: "\uf002",
-  git: "\ue702",
   terminal: "\uf489",
   ellipsis: "\uf141",
   child: "\uf149",
@@ -23,53 +22,12 @@ export function statusGlyph(status: string) {
   return STATUS[status] ?? "\uf059";
 }
 
-/** 言語・種類ごとのアイコンと色（256 色） */
-const LANGUAGE = {
-  typescript: { icon: "\ue628", color: 74 },
-  javascript: { icon: "\ue781", color: 185 },
-  java: { icon: "\ue738", color: 173 },
-  scala: { icon: "\ue737", color: 167 },
-  go: { icon: "\ue627", color: 80 },
-  rust: { icon: "\ue7a8", color: 180 },
-  python: { icon: "\ue73c", color: 179 },
-  ruby: { icon: "\ue739", color: 167 },
-  lua: { icon: "\ue620", color: 74 },
-  docker: { icon: "\ue7b0", color: 74 },
-  config: { icon: "\ue615", color: 246 },
-};
-type Language = keyof typeof LANGUAGE;
-
-/** リポジトリの直下にあるファイルから、主な言語を決める。上ほど優先（道具として package.json や Dockerfile を置くリポジトリが多いので、それらは後ろ） */
-const MARKERS: [RegExp, Language][] = [
-  [/^Cargo\.toml$/, "rust"],
-  [/^go\.mod$/, "go"],
-  [/^build\.sbt$/, "scala"],
-  [/^(pom\.xml|build\.gradle(\.kts)?)$/, "java"],
-  [/^(pyproject\.toml|requirements\.txt|setup\.py)$/, "python"],
-  [/^Gemfile$/, "ruby"],
-  [/^(tsconfig.*\.json|deno\.jsonc?)$/, "typescript"],
-  [/^package\.json$/, "javascript"],
-  [/^(\.luarc\.json|init\.lua)$/, "lua"],
-  [/^(Dockerfile|(docker-)?compose\.ya?ml)$/, "docker"],
-  [/^(dot_.+|\.chezmoi.*|Brewfile)$/, "config"],
-];
-
-export interface Icon {
-  icon: string;
-  color: number;
-}
-
-export function repositoryIcon(files: string[]): Icon {
-  const language = MARKERS.find(([pattern]) => files.some((f) => pattern.test(f)))?.[1];
-  return language ? LANGUAGE[language] : { icon: ICON.git, color: 173 };
-}
-
 const COMMANDS: [RegExp, string][] = [
   [/^(nvim)$/, "\ue6ae"],
   [/^(vim?|view)$/, "\ue62b"],
   [/^(node|npm|npx|pnpm|yarn)$/, "\ue718"],
   [/^(bun|bunx)$/, "\ue76f"],
-  [/^(python[\\d.]*|uv|ipython)$/, "\ue73c"],
+  [/^(python[\d.]*|uv|ipython)$/, "\ue73c"],
   [/^(java|gradlew?|mvn)$/, "\ue738"],
   [/^(go)$/, "\ue627"],
   [/^(cargo|rustc)$/, "\ue7a8"],
