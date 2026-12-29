@@ -45,6 +45,8 @@ const LIST: Record<string, Action> = {
   x: "closeSession",
   a: "toggleAll",
   p: "toggleExpanded",
+  d: "toggleChanges",
+  o: "openDiff",
   r: "reload",
   "?": "help",
   q: "quit",
@@ -61,7 +63,7 @@ export type Action =
   | "up" | "down" | "first" | "last" | "pageUp" | "pageDown"
   | "prevInRow" | "nextInRow"
   | "nextWorkspace" | "prevWorkspace" | "nextWaiting" | "prevWaiting"
-  | "go" | "new" | "resume" | "stop" | "closeSession" | "toggleAll" | "toggleExpanded" | "reload"
+  | "go" | "new" | "resume" | "stop" | "closeSession" | "toggleAll" | "toggleExpanded" | "toggleChanges" | "openDiff" | "reload"
   | "filter" | "eraseChar" | "eraseWord" | "eraseAll"
   | "help" | "escape" | "quit" | "focusIn" | "focusOut";
 

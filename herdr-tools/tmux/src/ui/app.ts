@@ -4,11 +4,13 @@ import { join } from "node:path";
 import { agentDisplayName } from "@herdr-tools/utils/agent-display-name";
 import { basename } from "@herdr-tools/utils/basename";
 import type { TmuxNavigator } from "../navigator";
-import { agentAt, boardRows, countByStatus, currentCursor, cursorAt, initialCursor, isSelectable, moveBy, moveInRow, moveToWaiting, moveToWorkspace, reselect, type Cursor } from "./board";
+import { agentAt, boardRows, countByStatus, currentCursor, cursorAt, initialCursor, isSelectable, moveAmong, moveBy, moveInRow, moveToWaiting, moveToWorkspace, reselect, type Cursor } from "./board";
+import { changeRows, isOpenable, moveToSection, type ChangeRow, type OpenCommit } from "../plans/branch-changes";
+import { worktreeDisplayName } from "@herdr-tools/utils/worktree-display-name";
 import { boardColors, type AppTheme } from "./colors";
 import { actionOf, isPrintable, splitKeys, type Action } from "./keys";
 import { capturedLines } from "./screen";
-import { isWide, renderScreen, type Screen } from "./view";
+import { isWide, renderScreen, type ChangesScreen, type Screen } from "./view";
 
 const ESC = "\x1b";
 /** 代替画面・カーソルを隠す・行の折り返しなし・フォーカスの出入りの通知 */
@@ -70,7 +72,8 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
     if (done) return;
     s.nowMs = Date.now();
     const { lines, top, pageSize: height } = renderScreen(s, size());
-    s.top = top;
+    if (s.changes && !s.help) s.changes.top = top;
+    else s.top = top;
     pageSize = height;
     const changed = lines.flatMap((l, i) => (l === painted[i] ? [] : [`${ESC}[${i + 1};1H${l}`]));
     painted = lines;
@@ -121,6 +124,60 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
     select(query ? cursorAt(s.rows, moveBy(s.rows, 0, 0)) : reselect(s.rows, before));
   };
 
+  /** 変更とコミットを読む。読んでいる間に別の worktree へ切り替えていたら捨てる */
+  const loadChanges = async () => {
+    const path = s.changes?.path;
+    if (!path) return;
+    const data = await nav.changes.read(path);
+    if (s.changes?.path !== path) return;
+    s.changes.data = data;
+    arrangeChanges(s.changes);
+  };
+  /** 行を組み直す。選んでいたものが残っていれば選んだままにする */
+  const arrangeChanges = (v: ChangesScreen) => {
+    if (!v.data) return;
+    const rows = changeRows(v.data, v.open);
+    const old = v.rows[v.sel];
+    const same = isOpenable(old) ? rows.findIndex((r) => isOpenable(r) && r.id === old.id) : -1;
+    v.sel = same >= 0 ? same : moveChange(rows, v.sel, 0);
+    v.rows = rows;
+  };
+  /** コミットのファイル一覧を開く（同時に 1 つだけ）。hash が無ければ閉じる */
+  const openCommit = (v: ChangesScreen, hash?: string) => {
+    const open: OpenCommit | undefined = hash ? { hash } : undefined;
+    v.open = open;
+    arrangeChanges(v);
+    if (!open) return;
+    void nav.changes
+      .commitFiles(v.path, open.hash)
+      .then((files) => {
+        open.files = files;
+        if (v.open === open) arrangeChanges(v);
+      })
+      .catch((e) => {
+        if (v.open === open) openCommit(v);
+        say(`読み込み失敗: ${(e as Error).message}`, true);
+      })
+      .then(render);
+  };
+  const moveChange = (rows: ReturnType<typeof changeRows>, from: number, delta: number) => moveAmong(rows.flatMap((r, i) => (isOpenable(r) ? [i] : [])), from, delta);
+
+  /** 選んでいる worktree の変更とコミットに切り替える */
+  const openChanges = () => {
+    const wt = selected()?.worktree;
+    if (!wt || s.changes?.path === wt.path) return;
+    if (!wt.exists) return say("worktree の場所がありません", true);
+    const repository = view?.snap.tree.workspaces.find((w) => w.worktrees.includes(wt))?.name ?? "";
+    s.changes = { path: wt.path, repository: repository.slice(repository.lastIndexOf("/") + 1), branch: worktreeDisplayName(wt), rows: [], sel: 0, top: 0 };
+  };
+
+  const showChanges = () => {
+    openChanges();
+    void loadChanges()
+      .catch((e) => say(`読み込み失敗: ${(e as Error).message}`, true))
+      .then(render);
+  };
+
   const reload = async () => {
     if (loading) {
       reloadQueued = true;
@@ -141,9 +198,13 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
       const current = currentCursor(s.rows);
             // 操作していない間は、今いる場所にカーソルを付いていかせる
       if (!s.loaded) select(initialCursor(s.rows));
-      else if (!s.focused && current && current.ref !== currentBefore) select(current);
+      else if (!s.focused && current && current.ref !== currentBefore) {
+        select(current);
+        if (s.changes) openChanges(); // 変更を出しているときは、今いる worktree のものに替える
+      }
       else select(reselect(s.rows, before));
       s.loaded = true;
+      await loadChanges();
       void loadPreview();
     } catch (e) {
       s.loaded = true;
@@ -247,6 +308,7 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
 
     const escape = () => {
       if (s.help) s.help = false;
+      else if (s.changes) s.changes = undefined;
       else if (s.filtering || s.query) {
         s.filtering = false;
         setQuery("");
@@ -255,7 +317,51 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
       } else finish();
     };
 
+    /** 変更とコミットを出しているときの操作。ここに無いキー（起動・停止など）は、一覧が見えていないので効かない */
+    const performInChanges = (action: Action, v: ChangesScreen) => {
+      const rows = v.rows;
+      const row = rows[v.sel];
+      const half = Math.ceil(pageSize / 2);
+      const steps: Partial<Record<Action, number>> = { up: -1, down: 1, first: -rows.length, last: rows.length, pageUp: -half, pageDown: half };
+      const delta = steps[action];
+      if (delta !== undefined) {
+        v.sel = moveChange(rows, v.sel, delta);
+        return;
+      }
+      switch (action) {
+        case "nextWorkspace":
+        case "prevWorkspace":
+          v.sel = moveToSection(rows, v.sel, action === "nextWorkspace" ? 1 : -1);
+          return;
+        case "toggleChanges":
+          return escape();
+        case "prevInRow": {
+          // ファイルの行からは、持ち主のコミットへ戻って閉じる
+          const at = rows.findIndex((r) => r.kind === "commit" && r.id === v.open?.hash);
+          if (row?.kind === "commit" ? row.id !== v.open?.hash : row?.kind !== "file" || row.source.kind !== "commit") return;
+          v.sel = at;
+          return openCommit(v);
+        }
+        case "nextInRow":
+          if (row?.kind === "commit" && v.open?.hash !== row.id) openCommit(v, row.id);
+          return;
+        case "go":
+          if (row?.kind === "commit") return openCommit(v, v.open?.hash === row.id ? undefined : row.id);
+          return openDiff(v, row);
+        case "openDiff":
+          return openDiff(v, row);
+      }
+    };
+    const openDiff = (v: ChangesScreen, row: ChangeRow | undefined) => {
+      if (!isOpenable(row)) return;
+      const what = row.kind === "commit" ? { source: { kind: "commit" as const, rev: row.commit.hash } } : { source: row.source, file: row.file.path };
+      void goWith(() => nav.openInHunk(v.path, { ...what, client: opts.client }));
+    };
+
+    const SHARED: readonly Action[] = ["help", "escape", "quit", "focusIn", "focusOut", "reload"];
+
     const perform = (action: Action) => {
+      if (s.changes && !SHARED.includes(action)) return performInChanges(action, s.changes);
       const r = selected();
       const agent = selectedAgent();
       const toRow = (row: number) => (row === s.at.row ? undefined : select(cursorAt(s.rows, row)));
@@ -309,6 +415,8 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
         case "toggleAll":
           s.all = !s.all;
           return void reload();
+        case "toggleChanges":
+          return showChanges();
         case "toggleExpanded": {
           const before = s.at;
           s.expanded = !s.expanded;

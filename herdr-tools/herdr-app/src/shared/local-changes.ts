@@ -4,6 +4,7 @@
  * commit-history と worktree-changes が共通に使う。判断は I/O なし、git の呼び出しは引数で受ける。
  */
 
+import { parseNameStatus } from "@herdr-tools/utils/parse-name-status";
 import { parseNumstat, type NumstatEntry } from "@herdr-tools/utils/parse-numstat";
 import { mergeBaseArgs } from "./base-ref";
 
@@ -83,35 +84,6 @@ export async function readLocalFiles(git: (args: string[]) => Promise<GitResult>
   const numstats: GitResult[] = [];
   for (const args of numstatArgs(hasHead)) numstats.push(await git(args));
   return status.code === 0 ? localFiles(status.stdout, sumNumstat(...numstats.map((n) => n.stdout))) : [];
-}
-
-export interface NameStatusEntry {
-  status: string;
-  path: string;
-  oldPath?: string;
-}
-
-function statusLetter(code: string) {
-  const c = code[0] ?? "M";
-  return c === "C" ? "R" : c === "T" ? "M" : c;
-}
-
-/** `git show --name-status -z` を読む。名前の変更・コピーは「R100 NUL 旧 NUL 新 NUL」 */
-export function parseNameStatus(stdout: string): NameStatusEntry[] {
-  const tokens = stdout.split("\0");
-  const out: NameStatusEntry[] = [];
-  for (let i = 0; i < tokens.length; ) {
-    const code = tokens[i];
-    if (!code) break;
-    if (code[0] === "R" || code[0] === "C") {
-      out.push({ status: statusLetter(code), oldPath: tokens[i + 1] ?? "", path: tokens[i + 2] ?? "" });
-      i += 3;
-    } else {
-      out.push({ status: statusLetter(code), path: tokens[i + 1] ?? "" });
-      i += 2;
-    }
-  }
-  return out;
 }
 
 /** コミットで変わったファイル = name-status（種類）に numstat（行数）を path で合わせる */

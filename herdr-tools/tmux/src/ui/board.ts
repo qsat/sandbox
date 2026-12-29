@@ -145,7 +145,11 @@ const indexesOf = (rows: BoardRow[], ok: (r: BoardRow) => boolean) => rows.flatM
 
 /** delta 行ぶん（選べる行だけを数えて）動く。端で止まる */
 export function moveBy(rows: BoardRow[], from: number, delta: number) {
-  const stops = indexesOf(rows, isSelectable);
+  return moveAmong(indexesOf(rows, isSelectable), from, delta);
+}
+
+/** 止まれる行の番号（stops。小さい順）の中で、delta だけ動く */
+export function moveAmong(stops: number[], from: number, delta: number) {
   if (stops.length === 0) return 0;
   const at = stops.findIndex((i) => i >= from);
   const here = at < 0 ? stops.length - 1 : at;

@@ -1,3 +1,4 @@
+import { changeRows, type BranchChanges } from "../src/plans/branch-changes";
 import { describe, expect, test } from "bun:test";
 import { buildTree, makeLocator, type AgentRecord, type PathInspection } from "@herdr-tools/ws-core";
 import { indexTmux } from "../src/tmux-index";
@@ -5,7 +6,7 @@ import { boardRows, currentCursor, cursorAt, initialCursor, isSelectable, moveBy
 import { boardColors } from "../src/ui/colors";
 import { commandIcon, ICON, statusGlyph } from "../src/ui/icons";
 import { visibleWidth } from "../src/ui/screen";
-import { renderScreen, type Screen } from "../src/ui/view";
+import { renderScreen, type ChangesScreen, type Screen } from "../src/ui/view";
 
 const A = "/g/github.com/x/a";
 const B = "/g/github.com/x/b";
@@ -120,14 +121,17 @@ describe("絞り込み", () => {
   test("当てはまるものが無ければ空", () => expect(board(AGENTS, "zzz")).toEqual([]));
 });
 
-const THEME = { background: "#000000", foreground: "#eeeeee", muted: "#999999", dim: "#666666", accent: "#0000ff", border: "#ffffff18", selected: "#ffffff17", blocked: "#ff0000", working: "#ffff00", idle: "#666666", unknown: "#666666", ansi1: "#aa0000" };
+const THEME = { background: "#000000", foreground: "#eeeeee", muted: "#999999", dim: "#666666", accent: "#0000ff", border: "#ffffff18", selected: "#ffffff17", blocked: "#ff0000", working: "#ffff00", idle: "#666666", unknown: "#666666", ansi1: "#aa0000", ansi2: "#00aa00" };
 
 describe("画面", () => {
   const screen: Screen = { colors: boardColors(THEME), rows, at: { row: 1, ref: "t3" }, top: 0, query: "", filtering: false, focused: true, resident: true, all: false, expanded: false, help: false, loaded: true, counts: [{ status: "blocked", count: 1 }], usage: { fiveHour: { usedPercentage: 42, resetsAtEpochSec: 9000 } }, preview: ["\x1b[31m会話"], nowMs: 0 };
   const plain = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "");
 
+  const changed: BranchChanges = { base: "origin/main", files: { staged: [{ mark: "M", path: "src/とても長いフォルダー/a.ts", add: 1200, del: 34 }], unstaged: [], untracked: [{ mark: "?", path: "b.ts" }] }, commits: [{ hash: "h1", short: "h1", author: "a", timeSec: 0, subject: "ログイン画面を直す".repeat(5) }] };
+  const CHANGES: ChangesScreen = { path: A, repository: "api", branch: "feat", data: changed, rows: changeRows(changed, { hash: "h1", files: [{ mark: "D", path: "x/c.ts", del: 3 }] }), sel: 1, top: 0 };
+
   test("どの大きさ・状態でも、行数と幅が画面ちょうどになる（はみ出すと表示が崩れる）", () => {
-    const states: Partial<Screen>[] = [{}, { expanded: true }, { help: true }, { filtering: true, query: "ログイン" }, { confirm: "とても長い質問".repeat(10) }, { message: { text: "とても長い失敗の理由".repeat(10), error: true } }, { message: { text: "済" } }, { rows: detailed, at: { row: 1, ref: "t1" } }, { rows: board(Array.from({ length: 9 }, (_, i) => agent(`t${i}`, A, "idle"))), at: { row: 0, ref: "t8" } }, { rows: [], at: { row: 0 } }];
+    const states: Partial<Screen>[] = [{}, { expanded: true }, { help: true }, { filtering: true, query: "ログイン" }, { confirm: "とても長い質問".repeat(10) }, { message: { text: "とても長い失敗の理由".repeat(10), error: true } }, { message: { text: "済" } }, { rows: detailed, at: { row: 1, ref: "t1" } }, { rows: board(Array.from({ length: 9 }, (_, i) => agent(`t${i}`, A, "idle"))), at: { row: 0, ref: "t8" } }, { rows: [], at: { row: 0 } }, { changes: CHANGES }, { changes: CHANGES, help: true }, { changes: { ...CHANGES, data: undefined, rows: [] } }];
     for (const columns of [20, 28, 42, 99, 100, 160])
       for (const r of [8, 11, 12, 50])
         for (const st of states) {

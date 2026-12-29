@@ -3,6 +3,7 @@ import { usageSegments } from "@herdr-tools/utils/usage-segments";
 import { worktreeDisplayName } from "@herdr-tools/utils/worktree-display-name";
 import type { AgentNode, ClaudeUsage } from "@herdr-tools/ws-core";
 import { agentAt, agentTitle, cursorAt, filterWords, isSelectable, isWaiting, scrollTo, type BoardRow, type countByStatus, type Cursor } from "./board";
+import { isOpenable, type BranchChanges, type ChangeRow, type FileSection, type OpenCommit } from "../plans/branch-changes";
 import type { BoardPaints, Paint } from "./colors";
 import { commandIcon, ICON, statusGlyph } from "./icons";
 import { pad, spread, truncate, visibleWidth, withBackground, wrap } from "./screen";
@@ -31,6 +32,8 @@ export interface Screen {
   all: boolean;
   expanded: boolean;
   help: boolean;
+  /** あれば、一覧の代わりに worktree の変更とコミットを出す */
+  changes?: ChangesScreen;
   loaded: boolean;
   counts: ReturnType<typeof countByStatus>;
   usage: ClaudeUsage;
@@ -38,6 +41,20 @@ export interface Screen {
   message?: { text: string; error?: boolean };
   preview: string[];
   nowMs: number;
+}
+
+export interface ChangesScreen {
+  /** worktree の場所 */
+  path: string;
+  repository: string;
+  branch: string;
+  /** まだ読めていなければ undefined */
+  data?: BranchChanges;
+  open?: OpenCommit;
+  /** data と open から組んだ行 */
+  rows: ChangeRow[];
+  sel: number;
+  top: number;
 }
 
 export interface Size {
@@ -153,6 +170,7 @@ function headerLines(s: Screen, width: number) {
   const left = ` ${counts || c.strong("Agents")}${s.all ? c.dim(" 全部") : ""}`;
   const candidates = [segments.map((u) => u.full).join("  "), segments.map((u) => u.short).join(" "), segments.map((u) => u.bare).join(" ")];
   const usage = candidates.find((text) => visibleWidth(left) + visibleWidth(text) + 1 <= width) ?? "";
+  if (s.changes) return [spread(left, usage, width)];
   const found = s.rows.filter(isSelectable).length;
   const filter = s.filtering || s.query ? [spread(`${c.accent(ICON.search)}  ${s.query}${s.filtering ? "\x1b[7m \x1b[0m" : ""}`, c.dim(`${found}`), width)] : [];
   return [spread(left, usage, width), ...filter];
@@ -179,6 +197,56 @@ function agentStatusPaint(a: AgentNode, c: BoardPaints): Paint {
 
 const tailOf = (path: string, width: number) => (path.length > width ? `${ICON.ellipsis}${path.slice(-(width - 1))}` : path);
 
+const SECTION: Record<FileSection | "commits", string> = { staged: "ステージ済み", unstaged: "未ステージ", untracked: "未追跡", commits: "コミット" };
+const MARK_WORD: Record<string, string> = { M: "変更", A: "追加", D: "削除", R: "名前の変更", C: "コピー", T: "種類の変更", U: "衝突", "?": "未追跡" };
+
+function markPaint(mark: string, c: BoardPaints): Paint {
+  return mark === "A" || mark === "?" ? c.added : mark === "D" || mark === "U" ? c.danger : mark === "R" || mark === "C" ? c.accent : c.status("working");
+}
+
+function amount(f: { add?: number; del?: number }, c: BoardPaints) {
+  return joined(f.add ? c.added(`+${f.add}`) : "", f.del ? c.danger(`-${f.del}`) : "");
+}
+
+function changeRowText(r: ChangeRow, s: Screen, width: number) {
+  const c = s.colors;
+  switch (r.kind) {
+    case "heading":
+      return spread(c.strong(SECTION[r.section]) + (r.base ? c.dim(` ${r.base}から`) : ""), c.dim(`${r.count}`), width);
+    case "note":
+      return pad(c.dim(`   ${r.text}`), width);
+    case "file": {
+      const slash = r.file.path.lastIndexOf("/");
+      const folder = slash < 0 ? "" : ` ${c.dim(r.file.path.slice(0, slash))}`;
+      return spread(`${r.source.kind === "commit" ? "   " : " "}${markPaint(r.file.mark, c)(r.file.mark)} ${c.text(r.file.path.slice(slash + 1))}${folder}`, amount(r.file, c), width);
+    }
+    case "commit":
+      return spread(` ${c.text(r.commit.subject)}`, c.dim(elapsed(r.commit.timeSec * 1000, s.nowMs)), width);
+  }
+}
+
+function changeLines(s: Screen, v: ChangesScreen, width: number, height: number) {
+  const c = s.colors;
+  const title = pad(`${c.accent("‹")} ${c.repository(v.repository)} ${c.branch(ICON.branch)}  ${c.branch(v.branch)}`, width);
+  const rows = v.rows;
+  const top = scrollTo(v.top, v.sel, rows.length, height - 1);
+  const lines = rows.slice(top, top + height - 1).map((r, i) => {
+    const text = changeRowText(r, s, width - 1);
+    return top + i === v.sel && isOpenable(r) ? withBackground((s.focused ? c.strong : c.dim)("▌") + text, s.focused ? c.bg.selected : c.bg.selectedUnfocused) : ` ${text}`;
+  });
+  if (!v.data) lines.push(pad(c.dim(" 読み込み中…"), width));
+  while (lines.length < height - 1) lines.push(pad("", width));
+  return { lines: [title, ...lines], top };
+}
+
+function changeBrief(s: Screen, v: ChangesScreen, width: number) {
+  const c = s.colors;
+  const r = v.rows[v.sel];
+  if (r?.kind === "file") return [c.strong(tailOf(r.file.path, width)), joined(markPaint(r.file.mark, c)(MARK_WORD[r.file.mark] ?? r.file.mark), amount(r.file, c), r.file.oldPath ? c.dim(`← ${r.file.oldPath}`) : "")];
+  if (r?.kind === "commit") return [c.strong(truncate(r.commit.subject, width)), joined(c.accent(r.commit.short), c.dim(elapsed(r.commit.timeSec * 1000, s.nowMs)), c.muted(r.commit.author))];
+  return ["", ""];
+}
+
 /** 広いときの詳細 */
 function detailLines(s: Screen, width: number, height: number) {
   const c = s.colors;
@@ -200,6 +268,19 @@ function detailLines(s: Screen, width: number, height: number) {
   return Array.from({ length: height }, (_, i) => pad(lines[i] ?? "", width));
 }
 
+const CHANGE_KEYS: [string, string][] = [
+  ["j k ↓ ↑", "移動"],
+  ["J K", "次・前の節"],
+  ["C-d C-u", "半画面ずつ"],
+  ["g G", "先頭・末尾"],
+  ["Enter", "差分／ファイル"],
+  ["o", "コミットの差分"],
+  ["r", "読み直す"],
+  ["l h", "ファイル開閉"],
+  ["d Esc", "一覧へ戻る"],
+  ["q", "閉じる"],
+];
+
 const KEYS: [string, string][] = [
   ["j k ↓ ↑", "移動"],
   ["h l ← →", "行の中で選ぶ"],
@@ -213,6 +294,7 @@ const KEYS: [string, string][] = [
   ["R", "再開"],
   ["s", "停止・削除"],
   ["x", "セッション終了"],
+  ["d", "変更とコミット"],
   ["p", "1 件 1 行で詳しく"],
   ["a", "ghq の全 worktree"],
   ["r", "読み直す"],
@@ -220,6 +302,10 @@ const KEYS: [string, string][] = [
 
 function helpLines(s: Screen, width: number, height: number) {
   const c = s.colors;
+  if (s.changes) {
+    const lines = CHANGE_KEYS.map(([k, what]) => ` ${pad(c.accent(k), 8)} ${c.text(what)}`);
+    return Array.from({ length: height }, (_, i) => pad(lines[i] ?? "", width));
+  }
   const keys = [...KEYS, ...(s.resident ? ([["Esc", "元のペインへ"], ["q", "閉じる"]] as [string, string][]) : ([["q Esc", "閉じる"]] as [string, string][]))];
   const legend = (["blocked", "error", "done", "working", "idle"] as const).map((st) => `${c.status(st)(statusGlyph(st))}  ${c.muted({ blocked: "入力待ち", error: "エラー", done: "完了", working: "作業中", idle: "待機中" }[st])}`);
   const lines = [...keys.map(([k, what]) => ` ${pad(c.accent(k), 8)} ${c.text(what)}`), "", ` ${legend.slice(0, 2).join("  ")}`, ` ${legend.slice(2, 4).join("  ")}`, ` ${legend[4]}`];
@@ -250,9 +336,9 @@ export function renderScreen(s: Screen, size: Size) {
   const wide = isWide(size);
   const width = wide ? Math.max(40, Math.min(56, Math.floor(size.columns * 0.36))) : size.columns - 1; // 狭いときの右の 1 桁は、境界線を消している設定でも隣のペインとくっつかないための余白
   const header = headerLines(s, width);
-  const brief = !wide && size.rows >= DETAIL_MIN_ROWS && !s.help ? [`${rule("─".repeat(width - 3))} ${s.colors.dim("?")} `, ...briefLines(s, width - 1).map((l) => pad(` ${l}`, width))] : [];
+  const brief = !wide && size.rows >= DETAIL_MIN_ROWS && !s.help ? [`${rule("─".repeat(width - 3))} ${s.colors.dim("?")} `, ...(s.changes ? changeBrief(s, s.changes, width - 1) : briefLines(s, width - 1)).map((l) => pad(` ${l}`, width))] : [];
   const body = Math.max(1, size.rows - header.length - brief.length);
-  const list = s.help ? { lines: helpLines(s, width, body), top: s.top } : listLines(s, width, body);
+  const list = s.help ? { lines: helpLines(s, width, body), top: s.top } : s.changes ? changeLines(s, s.changes, width, body) : listLines(s, width, body);
   const left = [...header, ...list.lines, ...brief].slice(0, size.rows);
   const notice = noticeLines(s, width);
   // 詳細の 2 行のうち、上から重ねる。詳細を出していなければ、いちばん下に重ねる
@@ -260,9 +346,9 @@ export function renderScreen(s: Screen, size: Size) {
   if (!wide) return { lines: left.map((l) => `${l} `), top: list.top, pageSize: body };
 
   const rightWidth = size.columns - width - 3;
-  const info = detailLines(s, rightWidth, 6);
+  const info = s.changes ? [...changeBrief(s, s.changes, rightWidth), "", "", "", ""].map((l) => pad(l, rightWidth)) : detailLines(s, rightWidth, 6);
   const previewHeight = Math.max(0, size.rows - info.length - 2);
-  const tail = s.preview.slice(-previewHeight);
+  const tail = (s.changes ? [] : s.preview).slice(-previewHeight);
   const right = [pad("", rightWidth), ...info, rule("─".repeat(rightWidth)), ...Array.from({ length: previewHeight }, (_, i) => pad(tail[i] ?? "", rightWidth) + RESET)];
   return { lines: left.map((l, i) => `${l} ${rule("│")} ${right[i] ?? pad("", rightWidth)}`), top: list.top, pageSize: body };
 }

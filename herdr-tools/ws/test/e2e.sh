@@ -287,6 +287,18 @@ UI_EXIT=0
 ui_drive "$UI" jjq || UI_EXIT=$?
 check "q で閉じる" "exit=$UI_EXIT" "exit=0"
 
+echo "ui の d（変更とコミット）"
+echo staged > "$FEAT/e2e-staged.txt"; git -C "$FEAT" add e2e-staged.txt; echo new > "$FEAT/e2e-new.txt"
+git -C "$FEAT" -c user.name=t -c user.email=t@example.com commit -q -m "e2e-commit"
+echo staged2 > "$FEAT/e2e-index.txt"; git -C "$FEAT" add e2e-index.txt
+ws go "$FEAT" --client "$CLIENT"
+ui_drive "$UI" d wait:e2e-commit G $'\r' wait:e2e-staged.txt $'\e' sleep:0.2 q
+for word in ステージ済み e2e-index.txt 未追跡 e2e-new.txt e2e-commit; do
+  check "変更とコミットに $word が出る" "$(out_has "$UI" "$word" && echo 1 || echo 0)" "1"
+done
+check "コミットで Enter を押すと、変わったファイルが並ぶ" "$(out_has "$UI" 'e2e-staged.txt' && echo 1 || echo 0)" "1"
+git -C "$FEAT" reset -q --hard HEAD~1; rm -f "$FEAT/e2e-new.txt"
+
 echo "sidebar（一覧を常設のペインに出す）"
 API_PANE="$(t list-panes -s -t '=api:' -F '#{pane_id} #{@ws_agent}' | awk '!$2{print $1; exit}')" # 会話でないペイン
 ws go "$API_PANE" --client "$CLIENT"

@@ -7,16 +7,17 @@ import type { AppTheme } from "@herdr-tools/tmux";
 interface Palette {
   background: string;
   ansi1: string;
+  ansi2: string;
   ansi4: string;
   working: string;
   blocked: string;
 }
 const STATUS = { working: "#e5c07b", blocked: "#f0705f" };
-const GRAPHITE: Palette = { background: "#17191d", ansi1: "#dc8c95", ansi4: "#96b2d7", ...STATUS };
+const GRAPHITE: Palette = { background: "#17191d", ansi1: "#dc8c95", ansi2: "#a6bd91", ansi4: "#96b2d7", ...STATUS };
 const PRESETS: Record<string, Palette> = {
   graphite: GRAPHITE,
-  ink: { background: "#111720", ansi1: "#e58c9a", ansi4: "#91b6ee", ...STATUS },
-  moss: { background: "#151c19", ansi1: "#df978d", ansi4: "#99b9cd", ...STATUS },
+  ink: { background: "#111720", ansi1: "#e58c9a", ansi2: "#89c5aa", ansi4: "#91b6ee", ...STATUS },
+  moss: { background: "#151c19", ansi1: "#df978d", ansi2: "#a0c4a2", ansi4: "#99b9cd", ...STATUS },
 };
 const FOREGROUND = "#eeeeef";
 
@@ -39,9 +40,9 @@ function readJson(path: string): Record<string, any> | undefined {
 
 function themeFile(dir: string, name: string): { palette: Palette; colors: Record<string, unknown> } | undefined {
   const file = readJson(join(dir, "themes", `${name}.json`));
-  const [background, ansi1, ansi3, ansi4] = [file?.background, file?.ansi?.[1], file?.ansi?.[3], file?.ansi?.[4]];
-  if (!isHex(background) || !isHex(ansi1) || !isHex(ansi3) || !isHex(ansi4)) return undefined;
-  return { palette: { background, ansi1, ansi4, working: ansi3, blocked: ansi1 }, colors: file?.colors ?? {} };
+  const [background, ansi1, ansi2, ansi3, ansi4] = [file?.background, ...[1, 2, 3, 4].map((i) => file?.ansi?.[i])];
+  if (!isHex(background) || !isHex(ansi1) || !isHex(ansi2) || !isHex(ansi3) || !isHex(ansi4)) return undefined;
+  return { palette: { background, ansi1, ansi2, ansi4, working: ansi3, blocked: ansi1 }, colors: file?.colors ?? {} };
 }
 
 function appDir() {
@@ -59,7 +60,7 @@ export function readAppTheme(dir = appDir()): AppTheme {
   const name = typeof chosen === "string" ? chosen : typeof chosen?.dark === "string" ? chosen.dark : "graphite";
   const found = PRESETS[name] ? { palette: PRESETS[name], colors: {} } : themeFile(dir, name);
   const theme = found && !isLight(found.palette.background) ? found : { palette: GRAPHITE, colors: {} };
-  const { background, ansi1, ansi4, working, blocked } = theme.palette;
+  const { background, ansi1, ansi2, ansi4, working, blocked } = theme.palette;
   const tokens: AppTheme = {
     background,
     foreground: FOREGROUND,
@@ -71,6 +72,7 @@ export function readAppTheme(dir = appDir()): AppTheme {
     selected: "#ffffff17",
     accent: ansi4,
     ansi1,
+    ansi2,
     working,
     blocked,
   };

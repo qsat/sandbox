@@ -2,7 +2,8 @@ import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { run } from "@herdr-tools/utils/run";
 import { runInteractive } from "@herdr-tools/utils/run-interactive";
-import { branchRemovalMessage, destroyRefusal, looksLikePath, resolveRef, type AgentLaunch, type Resolved, type Worktrees, type WsCore } from "@herdr-tools/ws-core";
+import { branchRemovalMessage, destroyRefusal, GitCli, looksLikePath, resolveRef, type AgentLaunch, type Resolved, type Worktrees, type WsCore } from "@herdr-tools/ws-core";
+import { BranchChangesReader } from "./branch-changes-reader";
 import { focusGhosttyWindowOf, openGhosttyWindowRunning } from "./ghostty";
 import { AGENTS_WINDOW, chooseClient, ensureSession, planGo, workingDir, type PaneTarget, type Step } from "./plans/go";
 import { chooseCycleTarget, continuingRecord, cycleCandidates, decideCurrentPane, MESSAGE_WHEN_NO_CANDIDATE } from "./plans/cycle";
@@ -41,6 +42,7 @@ interface GoOptions {
 export class TmuxNavigator {
   private readonly cwdWhenMissing = homedir();
   readonly sidebar: Sidebar;
+  readonly changes: BranchChangesReader;
 
   constructor(
     readonly core: WsCore,
@@ -49,6 +51,7 @@ export class TmuxNavigator {
     private readonly hunk = new HunkCli(),
   ) {
     this.sidebar = new Sidebar(tmux);
+    this.changes = new BranchChangesReader(new GitCli(env.GIT_BIN || undefined));
   }
 
   /** worktree の差分を hunk で開く。hunk のセッションがあれば中身を入れ替え、無ければ tmux セッションの hunk ウィンドウで起動し、file があればそこへ移る */
@@ -73,7 +76,7 @@ export class TmuxNavigator {
       // noFocus: クライアントは hunk ウィンドウへ移すが、Ghostty を前に出さない（呼んだアプリでキー操作を続けるため）
       ctx: { client, fromApp: !!opts.fromApp && !opts.noFocus, cwdWhenMissing: this.cwdWhenMissing },
     });
-    for (const step of steps) await this.run(step);
+    await this.runWithSidebar(steps, client);
     return steps;
   }
 
@@ -147,11 +150,16 @@ export class TmuxNavigator {
     const client = await this.clientToMove(opts);
     const steps = planGo(target, view.idx, { client, fromApp: !!opts.fromApp, cwdWhenMissing: this.cwdWhenMissing });
     if (opts.dryRun) return steps;
+    await this.runWithSidebar(steps, client);
+    return steps;
+  }
+
+  /** 手順を実行し、クライアントが見ているサイドバーを移った先へ連れていく */
+  private async runWithSidebar(steps: Step[], client: Awaited<ReturnType<TmuxNavigator["clientToMove"]>>) {
     const sidebar = client.kind === "switch" ? await this.sidebar.shownTo(client.name) : undefined;
     for (const step of steps) await this.run(step);
     // 移動は済んでいるので、サイドバーを連れていけなくても失敗にしない
     if (sidebar && client.kind === "switch") await this.sidebar.follow(sidebar, client.name).catch(() => {});
-    return steps;
   }
 
   async goRef(ref: string, opts: GoOptions = {}) {

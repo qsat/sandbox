@@ -1,7 +1,7 @@
 import { BOARD_COLORS } from "@herdr-tools/utils/board-colors";
 
 /** 一覧に使う、アプリのテーマの色（#rrggbb か #rrggbbaa）。名前はアプリの theme() と同じ */
-export type AppTheme = Record<"background" | "foreground" | "muted" | "dim" | "accent" | "border" | "selected" | "blocked" | "working" | "idle" | "unknown" | "ansi1", string>;
+export type AppTheme = Record<"background" | "foreground" | "muted" | "dim" | "accent" | "border" | "selected" | "blocked" | "working" | "idle" | "unknown" | "ansi1" | "ansi2", string>;
 
 export type Paint = (s: string) => string;
 
@@ -32,6 +32,7 @@ export function boardColors(t: AppTheme) {
     dim: paint(code(t.dim)),
     accent: paint(code(t.accent)),
     danger: paint(code(t.ansi1)),
+    added: paint(code(t.ansi2)),
     rule: paint(code(t.border)),
     matched: paint("1", "4", code(t.working)),
     repository: paint("1", code(BOARD_COLORS.repository)),
