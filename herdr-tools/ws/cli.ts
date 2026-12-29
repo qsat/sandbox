@@ -43,7 +43,7 @@ const USAGE = `ws - エージェントを workspace > worktree > agent で一覧
                                                    プルリクエストのブランチの worktree を用意する（無ければ本体の横に作り、あれば早送りできるときだけ最新にする。エージェントは起動しない）。そのあと tmux セッションへ移る（--no-go で移らない）
   ws changes [--json] <worktree>...               worktree ごとの変更量（ベースブランチから分かれた点と作業ツリーの差の +/− 行数。未コミット・追跡されていないファイルも含む）
   ws sidebar [--pane <pane_id>] [--width <n>]      対話一覧を、今のウィンドウの左端のペインに出しておく。移動しても閉じず、ついてくる。
-                                                   もう出ていればそこへ移り、サイドバーの中で呼ぶと元のペインへ戻る（--width の既定は 42）
+                                                   もう出ていればそこへ移り、サイドバーの中で呼ぶと元のペインへ戻る（--width の既定は 38）
   ws ui [--client <name>]                          対話一覧。popup では移動すると閉じ、ペインでは残る
   ws hook session-start                            Claude Code の SessionStart hook
   ws statusline [--quiet]                          Claude Code の statusLine。5h / 週の利用上限を記録して表示する

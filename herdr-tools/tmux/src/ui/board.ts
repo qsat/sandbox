@@ -17,12 +17,21 @@ interface Selectable {
   headingOnly: boolean;
 }
 
+/** underRepository は、上の worktree の行が見出しを兼ねていて、1 段浅く置けること */
+type Nested = Selectable & { underRepository?: boolean };
+
 export type BoardRow =
-  | { kind: "spacer" }
-  | { kind: "workspace"; workspace: WorkspaceNode; waiting: number }
-  | ({ kind: "worktree"; hasSession: boolean } & Selectable)
-  | ({ kind: "agent"; agent: AgentNode; attached: boolean } & Selectable)
-  | ({ kind: "pane"; command: string } & Selectable);
+  | { kind: "workspace"; workspace: WorkspaceNode; waiting: number; hidden: number }
+  /** repository があれば、workspace の見出しを兼ねる行（見せる worktree が 1 つだけのとき） */
+  | ({ kind: "worktree"; hasSession: boolean; paneIds: string[]; commands: string[]; repository?: { workspace: WorkspaceNode; hidden: number } } & Selectable)
+  | ({ kind: "agent"; agent: AgentNode; attached: boolean } & Nested)
+  | ({ kind: "pane"; command: string } & Nested);
+
+export interface BoardOptions {
+  query?: string;
+  /** エージェントもセッションも無い worktree と、ペインの行も出す */
+  expanded?: boolean;
+}
 
 export type SelectableRow = Extract<BoardRow, Selectable>;
 
@@ -41,7 +50,7 @@ export function filterWords(query: string) {
   return query.toLowerCase().split(/\s+/).filter(Boolean);
 }
 
-function rowsOfWorktree(ws: WorkspaceNode, wt: WorktreeNode, idx: TmuxIndex, words: string[]): BoardRow[] {
+function rowsOfWorktree(ws: WorkspaceNode, wt: WorktreeNode, idx: TmuxIndex, words: string[], expanded: boolean) {
   const place = [ws.name, wt.branch ?? "", worktreeDisplayName(wt)];
   const matches = (...texts: string[]) => {
     const text = [...place, ...texts].join("\n").toLowerCase();
@@ -49,29 +58,48 @@ function rowsOfWorktree(ws: WorkspaceNode, wt: WorktreeNode, idx: TmuxIndex, wor
   };
   const agents = wt.agents
     .filter((a) => matches(a.id, a.name, a.title ?? "", a.status, statusWord(a)))
-    .map((agent): BoardRow => ({ kind: "agent", ref: agent.id, agent, worktree: wt, attached: idx.isAttached(agent.id), current: idx.isCurrentAgent(agent.id), headingOnly: false }));
-  const panes = idx
-    .otherPanesOf(wt.path)
+    .map((agent) => ({ kind: "agent" as const, ref: agent.id, agent, worktree: wt, attached: idx.isAttached(agent.id), current: idx.isCurrentAgent(agent.id), headingOnly: false }));
+  const allPanes = idx.otherPanesOf(wt.path);
+  // ふだんは worktree の行のアイコンにまとめる。絞り込み中は、コマンド名で探せるよう行にする
+  const panes = (expanded || words.length > 0 ? allPanes : [])
     .filter((p) => matches(p.command))
-    .map((p): BoardRow => ({ kind: "pane", ref: p.paneId, command: p.command, worktree: wt, current: p.current, headingOnly: false }));
+    .map((p) => ({ kind: "pane" as const, ref: p.paneId, command: p.command, worktree: wt, current: p.current, headingOnly: false }));
   const itself = matches();
-  if (!itself && agents.length + panes.length === 0) return [];
-  return [{ kind: "worktree", ref: wt.path, worktree: wt, hasSession: !!idx.sessionOf(wt.path), current: false, headingOnly: !itself }, ...agents, ...panes];
+  if (!itself && agents.length + panes.length === 0) return undefined;
+  const heading = {
+    kind: "worktree" as const,
+    ref: wt.path,
+    worktree: wt,
+    hasSession: !!idx.sessionOf(wt.path),
+    paneIds: allPanes.map((p) => p.paneId),
+    commands: allPanes.map((p) => p.command),
+    // ペインの行を出していないときは、そのペインにいることを worktree の行で示す
+    current: allPanes.some((p) => p.current && !panes.some((r) => r.ref === p.paneId)),
+    headingOnly: !itself,
+  };
+  return { heading, children: [...agents, ...panes] };
 }
 
-export function boardRows(tree: Tree, idx: TmuxIndex, query = ""): BoardRow[] {
+function inUse(wt: WorktreeNode, idx: TmuxIndex) {
+  return wt.agents.length > 0 || !!idx.sessionOf(wt.path) || !wt.exists;
+}
+
+export function boardRows(tree: Tree, idx: TmuxIndex, { query = "", expanded = false }: BoardOptions = {}): BoardRow[] {
   const words = filterWords(query);
-  const blocks = tree.workspaces.flatMap((workspace) => {
-    const rows = workspace.worktrees.flatMap((wt) => rowsOfWorktree(workspace, wt, idx, words));
-    if (rows.length === 0) return [];
+  return tree.workspaces.flatMap((workspace): BoardRow[] => {
+    const used = workspace.worktrees.filter((wt) => inUse(wt, idx));
+    const shown = expanded || words.length > 0 || used.length === 0 ? workspace.worktrees : used;
+    const hidden = workspace.worktrees.length - shown.length;
+    const found = shown.flatMap((wt) => rowsOfWorktree(workspace, wt, idx, words, expanded) ?? []);
+    if (found.length === 0) return [];
+    if (found.length === 1) return [{ ...found[0]!.heading, repository: { workspace, hidden } }, ...found[0]!.children.map((c) => ({ ...c, underRepository: true }))];
     const waiting = workspace.worktrees.flatMap((wt) => wt.agents).filter(isWaiting).length;
-    return [[{ kind: "workspace", workspace, waiting } as BoardRow, ...rows]];
+    return [{ kind: "workspace", workspace, waiting, hidden }, ...found.flatMap((f) => [f.heading, ...f.children])];
   });
-  return blocks.flatMap((block, i) => (i > 0 ? [{ kind: "spacer" } as BoardRow, ...block] : block));
 }
 
 export function isSelectable(r: BoardRow | undefined): r is SelectableRow {
-  return !!r && r.kind !== "spacer" && r.kind !== "workspace" && !r.headingOnly;
+  return !!r && r.kind !== "workspace" && !r.headingOnly;
 }
 
 function isWaitingRow(r: BoardRow) {
@@ -98,7 +126,7 @@ export function moveToWaiting(rows: BoardRow[], from: number, delta: 1 | -1) {
 
 /** 次の workspace の先頭の行へ。前へは、今の workspace の途中ならその先頭へ、先頭なら 1 つ前の workspace へ */
 export function moveToWorkspace(rows: BoardRow[], from: number, delta: 1 | -1) {
-  const tops = indexesOf(rows, (r) => r.kind === "workspace").map((i) => moveBy(rows, i, 0));
+  const tops = indexesOf(rows, (r) => r.kind === "workspace" || (r.kind === "worktree" && !!r.repository)).map((i) => moveBy(rows, i, 0));
   return (delta > 0 ? tops.find((i) => i > from) : tops.findLast((i) => i < from)) ?? from;
 }
 

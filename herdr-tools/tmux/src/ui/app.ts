@@ -1,10 +1,11 @@
-import { mkdirSync, watch, type FSWatcher } from "node:fs";
+import { mkdirSync, readdirSync, watch, type FSWatcher } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { agentDisplayName } from "@herdr-tools/utils/agent-display-name";
 import { basename } from "@herdr-tools/utils/basename";
 import type { TmuxNavigator } from "../navigator";
 import { boardRows, countByStatus, currentIndex, initialSelection, isSelectable, moveBy, moveToWaiting, moveToWorkspace, reselect, type SelectableRow } from "./board";
+import { repositoryIcon, type Icon } from "./icons";
 import { actionOf, isPrintable, splitKeys, type Action } from "./keys";
 import { capturedLines } from "./screen";
 import { isWide, renderScreen, type Screen } from "./view";
@@ -46,7 +47,20 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
   if (!stdin.isTTY) throw new Error("ws ui は端末（tmux のペインか popup）から実行してください");
 
   let view: View | undefined;
-  const s: Screen = { rows: [], sel: 0, top: 0, query: "", filtering: false, focused: true, resident: !!opts.residentPane, all: false, help: false, loaded: false, counts: [], usage: {}, preview: [], nowMs: Date.now() };
+  const icons = new Map<string, Icon>();
+  /** リポジトリのアイコン。直下のファイル名を見るだけで、開いている間は覚えておく */
+  const iconOf = (path: string) => {
+    const known = icons.get(path);
+    if (known) return known;
+    let files: string[] = [];
+    try {
+      files = readdirSync(path);
+    } catch {}
+    const icon = repositoryIcon(files);
+    icons.set(path, icon);
+    return icon;
+  };
+  const s: Screen = { rows: [], sel: 0, top: 0, query: "", filtering: false, focused: true, resident: !!opts.residentPane, all: false, expanded: false, iconOf, help: false, loaded: false, counts: [], usage: {}, preview: [], nowMs: Date.now() };
   let pageSize = 10;
   let windowWidth: number | undefined;
   let painted: string[] = [];
@@ -89,7 +103,7 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
   let previewTimer: ReturnType<typeof setTimeout> | undefined;
   const loadPreview = async () => {
     const r = selected();
-    const pane = !isWide(size()) || !r ? undefined : r.kind === "pane" ? r.ref : r.kind === "agent" ? view?.idx.panesOf(r.agent.id)[0]?.paneId : undefined;
+    const pane = !isWide(size()) || !r ? undefined : r.kind === "pane" ? r.ref : r.kind === "worktree" ? r.paneIds[0] : r.kind === "agent" ? view?.idx.panesOf(r.agent.id)[0]?.paneId : undefined;
     const lines = pane ? capturedLines(await nav.tmux.capture(pane)) : r?.kind === "agent" ? ["", `${ESC}[90m会話ペインはまだありません（Enter で開きます）${ESC}[0m`] : [];
     if (selected()?.ref !== r?.ref) return;
     s.preview = lines;
@@ -106,11 +120,13 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
     previewTimer = setTimeout(() => void loadPreview(), 60); // 押し続けている間は読まない
   };
 
+  const rowsNow = () => (view ? boardRows(view.snap.tree, view.idx, { query: s.query, expanded: s.expanded || s.all }) : []);
+
   const setQuery = (query: string) => {
     if (!view) return;
     const before = { ref: selected()?.ref, index: s.sel };
     s.query = query;
-    s.rows = boardRows(view.snap.tree, view.idx, query);
+    s.rows = rowsNow();
     // 打っている間は、いちばん上の当てはまる行。絞り込みをやめたら、選んでいた行のまま全体に戻す
     select(query ? moveBy(s.rows, 0, 0) : reselect(s.rows, before));
   };
@@ -129,7 +145,7 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
       const before = { ref: selected()?.ref, index: s.sel };
       const currentBefore = s.rows[currentIndex(s.rows) ?? -1];
       view = next;
-      s.rows = boardRows(next.snap.tree, next.idx, s.query);
+      s.rows = rowsNow();
       s.counts = countByStatus(next.snap.tree);
       s.usage = next.snap.usage;
       const current = currentIndex(s.rows);
@@ -298,6 +314,12 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
         case "toggleAll":
           s.all = !s.all;
           return void reload();
+        case "toggleExpanded": {
+          const before = { ref: selected()?.ref, index: s.sel };
+          s.expanded = !s.expanded;
+          s.rows = rowsNow();
+          return select(reselect(s.rows, before));
+        }
         case "go":
           return r && void goWith(() => nav.goRef(r.ref, { client: opts.client }));
         case "new":

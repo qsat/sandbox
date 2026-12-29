@@ -1,3 +1,5 @@
+import { ICON } from "./icons";
+
 const ANSI = /\x1b\[[0-9;:?]*[A-Za-z]/g;
 const ANSI_OR_CHAR = /\x1b\[[0-9;:?]*[A-Za-z]|[\s\S]/gu;
 const RESET = "\x1b[0m";
@@ -24,10 +26,10 @@ export function fitToWidth(s: string, width: number) {
   return out;
 }
 
-/** 幅に収まらなければ、末尾を … にして切ったと分かるようにする */
+/** 幅に収まらなければ、末尾を省略の印にして切ったと分かるようにする */
 export function truncate(s: string, width: number) {
   if (visibleWidth(s) <= width) return s;
-  return width <= 0 ? "" : fitToWidth(s, width - 1) + "…";
+  return width <= 0 ? "" : fitToWidth(s, width - 1) + ICON.ellipsis;
 }
 
 /** 幅ちょうどにする（足りなければ空白で埋め、長ければ切る） */
@@ -48,7 +50,7 @@ export function withBackground(s: string, bg: string) {
   return bg + s.replaceAll(RESET, RESET + bg) + RESET;
 }
 
-/** 幅で折り返す。maxLines を超えた分は … で切る */
+/** 幅で折り返す。maxLines を超えた分は省略の印で切る */
 export function wrap(s: string, width: number, maxLines: number) {
   const lines: string[] = [];
   let rest = s;
@@ -56,7 +58,7 @@ export function wrap(s: string, width: number, maxLines: number) {
     const line = lines.length === maxLines - 1 ? truncate(rest, width) : fitToWidth(rest, width);
     if (!line) break;
     lines.push(line);
-    rest = line.endsWith("…") ? "" : rest.slice(line.length).trimStart();
+    rest = line.endsWith(ICON.ellipsis) ? "" : rest.slice(line.length).trimStart();
   }
   return lines;
 }

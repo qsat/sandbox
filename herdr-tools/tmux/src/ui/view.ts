@@ -1,10 +1,10 @@
 import { contextUsage } from "@herdr-tools/utils/context-usage";
-import { statusIcon } from "@herdr-tools/utils/status-icon";
 import { usageSegments } from "@herdr-tools/utils/usage-segments";
 import { worktreeDisplayName } from "@herdr-tools/utils/worktree-display-name";
 import type { AgentNode, ClaudeUsage } from "@herdr-tools/ws-core";
 import { agentTitle, filterWords, isSelectable, isWaiting, scrollTo, type BoardRow, type countByStatus } from "./board";
-import { pad, spread, truncate, withBackground, wrap } from "./screen";
+import { commandIcon, ICON, statusGlyph, type Icon } from "./icons";
+import { pad, spread, truncate, visibleWidth, withBackground, wrap } from "./screen";
 import { elapsed, statusWord } from "./words";
 
 const RESET = "\x1b[0m";
@@ -15,7 +15,6 @@ const bold = paint("1");
 const gray = paint("38;5;246");
 const heading = paint("1;34");
 const branch = paint("36");
-const mainBranch = paint("1;36");
 const red = paint("31");
 const yellow = paint("33");
 const matched = paint("1;4;33");
@@ -29,7 +28,7 @@ const TONE = { muted: gray, strong: yellow, danger: red };
 /** これより広ければ、右に詳細と会話のプレビューを出す */
 const WIDE = 100;
 /** 狭いときに下に出す詳細の行数（区切りを含む）。行ごとに変わると一覧が上下に揺れるので固定する */
-const DETAIL_HEIGHT = 7;
+const DETAIL_HEIGHT = 5;
 const DETAIL_MIN_ROWS = 24;
 
 export interface Screen {
@@ -42,6 +41,8 @@ export interface Screen {
   /** 移動しても閉じない（ペインで動いている） */
   resident: boolean;
   all: boolean;
+  expanded: boolean;
+  iconOf: (repositoryPath: string) => Icon;
   help: boolean;
   loaded: boolean;
   counts: ReturnType<typeof countByStatus>;
@@ -77,49 +78,58 @@ function highlight(text: string, words: string[], base: (s: string) => string) {
   return out;
 }
 
-/** ghq のホスト（github.com/）はどの行も同じで読む邪魔になるので、狙って絞り込んだとき以外は省く */
-function workspaceName(name: string, words: string[]) {
-  const host = /^[^/~]+\.[^/]+\//.exec(name)?.[0] ?? "";
-  const shown = words.some((w) => host.toLowerCase().includes(w)) ? name : name.slice(host.length);
-  return highlight(shown, words, heading);
+/** 「github.com/owner/」はどの行も似ていて読む邪魔になるので省き、リポジトリの名前だけを出す。そこを狙って絞り込んだときは全部出す */
+function repositoryName(name: string, words: string[]) {
+  const short = name.slice(name.lastIndexOf("/") + 1);
+  const wanted = words.some((w) => name.toLowerCase().includes(w) && !short.toLowerCase().includes(w));
+  return highlight(wanted ? name.replace(/^[^/~]+\.[^/]+\//, "") : short, words, heading);
 }
 
+function repositoryLabel(ws: { path: string; name: string }, s: Screen, words: string[]) {
+  const { icon, color } = s.iconOf(ws.path);
+  return `${paint(`38;5;${color}`)(icon)}  ${repositoryName(ws.name, words)}`;
+}
+
+const hiddenCount = (n: number) => (n ? gray(`+${n}`) : "");
+const joined = (...parts: string[]) => parts.filter(Boolean).join(" ");
+
 function agentIcon(a: AgentNode) {
-  if (!a.alive) return gray("×");
-  if (a.resumable) return yellow("↻");
-  return (STATUS_PAINT[a.status] ?? gray)(statusIcon(a.status));
+  if (!a.alive) return gray(ICON.finished);
+  if (a.resumable) return yellow(ICON.resume);
+  return (STATUS_PAINT[a.status] ?? gray)(statusGlyph(a.status));
 }
 
 function agentMeta(a: AgentNode, nowMs: number) {
   if (!a.alive) return gray("終了");
-  if (a.resumable) return yellow("R で再開");
+  if (a.resumable) return yellow("R 再開");
   // 一覧ではタイトルの幅を優先し、context は残りわずかなときだけ出す（いつもの値は詳細に出る）
   const ctx = contextUsage(a);
   const time = elapsed(a.statusMs, nowMs);
-  return [ctx?.tone === "danger" ? TONE[ctx.tone](ctx.text) : "", isWaiting(a) ? STATUS_PAINT[a.status]!(time) : gray(time)].filter(Boolean).join(" ");
+  return [ctx?.tone === "danger" ? red(`${ctx.used}%`) : "", isWaiting(a) ? STATUS_PAINT[a.status]!(time) : gray(time)].filter(Boolean).join(" ");
 }
 
-function rowText(r: BoardRow, words: string[], width: number, nowMs: number): string {
+function rowText(r: BoardRow, s: Screen, words: string[], width: number): string {
   switch (r.kind) {
-    case "spacer":
-      return pad("", width);
     case "workspace":
-      return spread(` ${workspaceName(r.workspace.name, words)}`, r.waiting ? yellow(`待ち ${r.waiting}`) : "", width);
+      return spread(repositoryLabel(r.workspace, s, words), joined(hiddenCount(r.hidden), r.waiting ? yellow(`${statusGlyph("blocked")}  ${r.waiting}`) : ""), width);
     case "worktree": {
-      const color = !r.hasSession || r.headingOnly ? gray : r.worktree.isMain ? mainBranch : branch;
-      return spread(`   ${highlight(worktreeDisplayName(r.worktree), words, color)}`, r.worktree.exists ? "" : red("場所消失"), width);
+      const color = !r.hasSession || r.headingOnly ? gray : branch;
+      const name = `${gray(ICON.branch)}  ${highlight(worktreeDisplayName(r.worktree), words, color)}`;
+      const commands = s.expanded || s.all ? "" : gray([...new Set(r.commands.map(commandIcon))].slice(0, 4).map((c) => `${c} `).join(" "));
+      const label = r.repository ? `${repositoryLabel(r.repository.workspace, s, words)}  ${name}` : `  ${name}`;
+      return spread(label, joined(r.worktree.exists ? "" : red("場所消失"), commands, hiddenCount(r.repository?.hidden ?? 0)), width);
     }
     case "agent": {
-      const name = highlight(agentTitle(r.agent), words, isWaiting(r.agent) ? bold : r.agent.alive ? (s) => s : gray);
-      return spread(`     ${agentIcon(r.agent)} ${r.agent.parent ? gray("↳ ") : ""}${name}`, agentMeta(r.agent, nowMs), width);
+      const name = highlight(agentTitle(r.agent), words, isWaiting(r.agent) ? bold : r.agent.alive ? (t) => t : gray);
+      return spread(`${r.underRepository ? "  " : "    "}${agentIcon(r.agent)}  ${r.agent.parent ? gray(`${ICON.child}  `) : ""}${name}`, agentMeta(r.agent, s.nowMs), width);
     }
     case "pane":
-      return pad(`     ${gray("›")} ${highlight(r.command, words, gray)}`, width);
+      return pad(`${r.underRepository ? "  " : "    "}${gray(commandIcon(r.command))}  ${highlight(r.command, words, gray)}`, width);
   }
 }
 
 function renderRow(r: BoardRow, selected: boolean, s: Screen, words: string[], width: number) {
-  const text = rowText(r, words, width - 1, s.nowMs);
+  const text = rowText(r, s, words, width - 1);
   if (selected && isSelectable(r)) return withBackground((s.focused ? yellow : gray)("▌") + text, s.focused ? SELECTED_BG : SELECTED_BG_UNFOCUSED);
   if (isSelectable(r) && r.current) return withBackground(branch("▎") + text, CURRENT_BG);
   return ` ${text}`;
@@ -130,21 +140,20 @@ function gauge(percent: number, cells: number, color: (s: string) => string) {
   return color("━".repeat(filled)) + paint("38;5;238")("━".repeat(cells - filled));
 }
 
-function usageText(usage: ClaudeUsage, width: number, nowMs: number) {
-  const segments = usageSegments(usage, Math.floor(nowMs / 1000));
-  const label = (name: string) => (name.startsWith("5") ? "5h" : "週");
-  const color = (tone: keyof typeof TONE) => (tone === "muted" ? paint("32") : TONE[tone]);
-  const full = segments.map((s) => `${gray(label(s.windowName))} ${gauge(s.used, 6, color(s.tone))} ${s.used}% ${gray(`残り ${s.timeLeft.replace(/^0d /, "")}`)}`).join("   ");
-  const short = segments.map((s) => `${gray(label(s.windowName))} ${gauge(s.used, 6, color(s.tone))} ${s.used}%`).join("   ");
-  return segments.length === 0 ? "" : full.replace(/\x1b\[[0-9;]*m/g, "").length + segments.length * 3 <= width ? full : short;
-}
-
+/** 状態ごとの数と利用上限を 1 行に収める。幅があれば、上限に棒とリセットまでの時間を付ける */
 function headerLines(s: Screen, width: number) {
-  const counts = s.counts.map((c) => STATUS_PAINT[c.status]!(`${statusIcon(c.status)} ${c.count}`)).join("  ");
-  const usage = usageText(s.usage, width - 1, s.nowMs);
+  const counts = s.counts.map((c) => STATUS_PAINT[c.status]!(`${statusGlyph(c.status)} ${c.count}`)).join(" ");
+  const segments = usageSegments(s.usage, Math.floor(s.nowMs / 1000)).map((u) => {
+    const color = u.tone === "muted" ? paint("32") : TONE[u.tone];
+    const label = gray(u.windowName.startsWith("5") ? "5h" : "週");
+    return { short: `${label} ${color(`${u.used}%`)}`, full: `${label} ${gauge(u.used, 5, color)} ${u.used}% ${gray(u.timeLeft.replace(/^0d /, ""))}` };
+  });
+  const left = ` ${counts || bold("Agents")}${s.all ? gray(" 全部") : ""}`;
+  const full = segments.map((u) => u.full).join("  ");
+  const usage = visibleWidth(left) + visibleWidth(full) + 3 <= width ? full : segments.map((u) => u.short).join(" ");
   const found = s.rows.filter(isSelectable).length;
-  const filter = s.filtering || s.query ? [spread(` ${yellow("/")} ${s.query}${s.filtering ? "\x1b[7m \x1b[0m" : ""}`, gray(`${found} 件`), width)] : [];
-  return [spread(` ${bold("Agents")}${s.all ? gray("  全 worktree") : ""}`, counts, width), ...(usage ? [pad(` ${usage}`, width)] : []), ...filter, pad("", width)];
+  const filter = s.filtering || s.query ? [spread(`${yellow(ICON.search)}  ${s.query}${s.filtering ? "\x1b[7m \x1b[0m" : ""}`, gray(`${found}`), width)] : [];
+  return [spread(left, usage, width), ...filter];
 }
 
 function detailLines(r: BoardRow | undefined, width: number, height: number, nowMs: number) {
@@ -156,16 +165,16 @@ function detailLines(r: BoardRow | undefined, width: number, height: number, now
       const paintStatus = !a.alive ? gray : a.resumable ? yellow : (STATUS_PAINT[a.status] ?? gray);
       const since = elapsed(a.statusMs, nowMs);
       const ctx = contextUsage(a);
-      lines.push(...wrap(agentTitle(a), width, 2).map(bold));
-      lines.push([paintStatus(statusWord(a) + (a.alive && a.blockedReason ? `（${a.blockedReason}）` : "")), since && a.alive ? gray(since) : "", ctx ? TONE[ctx.tone](ctx.text) : "", gray(a.id)].filter(Boolean).join("  "));
+      lines.push(...wrap(agentTitle(a), width, height > 4 ? 2 : 1).map(bold));
+      lines.push([paintStatus(statusWord(a) + (a.alive && a.blockedReason ? `:${a.blockedReason}` : "")), since && a.alive ? gray(since) : "", ctx ? TONE[ctx.tone](ctx.text) : "", gray(a.id)].filter(Boolean).join(" "));
       if (a.message) lines.push(...wrap(a.message.replace(/\s+/g, " "), width, 1));
     } else {
-      lines.push(bold(r.kind === "pane" ? r.command : worktreeDisplayName(wt)));
+      lines.push(bold(r.kind === "pane" ? r.command : `${ICON.branch}  ${worktreeDisplayName(wt)}`));
       if (r.kind === "pane") lines.push(gray(`tmux のペイン ${r.ref}`));
       else lines.push(gray(`${wt.agents.length ? `エージェント ${wt.agents.length}` : "エージェントなし（n で起動）"}  ${r.hasSession ? "tmux セッションあり" : "tmux セッションなし"}`));
     }
-    if (r.kind !== "worktree") lines.push(branch(truncate(worktreeDisplayName(wt), width)));
-    lines.push(gray(wt.path.length > width ? `…${wt.path.slice(-(width - 1))}` : wt.path));
+    if (r.kind !== "worktree") lines.push(`${gray(ICON.branch)}  ${branch(truncate(worktreeDisplayName(wt), width - 3))}`);
+    lines.push(gray(wt.path.length > width ? `${ICON.ellipsis}${wt.path.slice(-(width - 1))}` : wt.path));
   }
   return Array.from({ length: height }, (_, i) => pad(lines[i] ?? "", width));
 }
@@ -173,7 +182,7 @@ function detailLines(r: BoardRow | undefined, width: number, height: number, now
 const KEYS: [string, string][] = [
   ["j k ↓ ↑", "移動"],
   ["J K", "次・前の workspace"],
-  ["Tab", "次の待ち（▲ ✖ ✔）"],
+  ["Tab", `次の待ち ${["blocked", "error", "done"].map(statusGlyph).join("  ")}`],
   ["C-d C-u", "半画面ずつ移動"],
   ["g G", "先頭・末尾"],
   ["Enter", "そこへ移る"],
@@ -182,13 +191,14 @@ const KEYS: [string, string][] = [
   ["R", "再開"],
   ["s", "停止・削除"],
   ["x", "tmux セッションを閉じる"],
-  ["a", "全 worktree を表示"],
+  ["p", "ペインと空の worktree を表示"],
+  ["a", "ghq の全 worktree を表示"],
   ["r", "読み直す"],
 ];
 
 function helpLines(s: Screen, width: number, height: number) {
   const keys = [...KEYS, ...(s.resident ? ([["Esc", "元のペインへ戻る"], ["q", "閉じる"]] as [string, string][]) : ([["q Esc", "閉じる"]] as [string, string][]))];
-  const legend = (["blocked", "error", "done", "working", "idle"] as const).map((st) => `${STATUS_PAINT[st]!(statusIcon(st))} ${gray({ blocked: "入力待ち", error: "エラー", done: "完了", working: "作業中", idle: "待機中" }[st])}`);
+  const legend = (["blocked", "error", "done", "working", "idle"] as const).map((st) => `${STATUS_PAINT[st]!(statusGlyph(st))}  ${gray({ blocked: "入力待ち", error: "エラー", done: "完了", working: "作業中", idle: "待機中" }[st])}`);
   const lines = [...keys.map(([k, what]) => ` ${pad(yellow(k), 9)} ${what}`), "", ` ${legend.slice(0, 3).join("  ")}`, ` ${legend.slice(3).join("  ")}`];
   return Array.from({ length: height }, (_, i) => pad(lines[i] ?? "", width));
 }
@@ -213,7 +223,7 @@ function footerLine(s: Screen, width: number) {
   }
   if (s.message) return pad(` ${(s.message.error ? red : yellow)(truncate(s.message.text, width - 1))}`, width);
   if (s.help) return hintLine([["?", "戻る"]], width);
-  if (s.filtering) return hintLine([["⏎", "移る"], ["↑↓", "選ぶ"], ["Esc", "やめる"]], width);
+  if (s.filtering) return hintLine([["⏎", "移る"], ["↑ ↓", "選ぶ"], ["Esc", "やめる"]], width);
   const r = s.rows[s.sel];
   const forRow: [string, string][] = !isSelectable(r) || r.kind === "pane" ? [] : [...(r.kind === "agent" ? ([...(r.agent.resumable ? [["R", "再開"]] : []), ["s", r.agent.alive ? "停止" : "削除"]] as [string, string][]) : []), ["n", "起動"], ["x", "閉じる"]];
   return hintLine([["⏎", "移る"], ["/", "絞込"], ["Tab", "待ち"], ["?", "キー"], ...forRow], width);

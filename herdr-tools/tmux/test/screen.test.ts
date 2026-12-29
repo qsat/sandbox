@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { ICON } from "../src/ui/icons";
 import { capturedLines, fitToWidth, pad, spread, truncate, visibleWidth, withBackground, wrap } from "../src/ui/screen";
 
 describe("fitToWidth", () => {
@@ -14,20 +15,20 @@ describe("fitToWidth", () => {
 });
 
 describe("幅をそろえる", () => {
-  test("truncate は切ったところに … を出し、幅を超えない", () => {
-    expect(truncate("abcdef", 4)).toBe("abc…");
-    expect(truncate("日本語です", 6)).toBe("日本…");
+  test("truncate は切ったところに省略の印を出し、幅を超えない", () => {
+    expect(truncate("abcdef", 4)).toBe(`abc${ICON.ellipsis}`);
+    expect(truncate("日本語です", 6)).toBe(`日本${ICON.ellipsis}`);
     expect(truncate("abc", 3)).toBe("abc");
   });
   test("pad はいつも幅ちょうどになる（全角の途中で切れても）", () => {
     for (const w of [1, 2, 3, 6, 7, 20]) expect(visibleWidth(pad("\x1b[1m日本語です\x1b[0m", w))).toBe(w);
   });
   test("spread は狭いとき左を切り、右を残す", () => {
-    expect(spread("abcdef", "3m", 7)).toBe("abc… 3m");
+    expect(spread("abcdef", "3m", 7)).toBe(`abc${ICON.ellipsis} 3m`);
     expect(spread("ab", "3m", 7)).toBe("ab   3m");
   });
-  test("wrap は折り返し、行数を超えたら … で切る", () => {
-    expect(wrap("abcdefgh", 3, 2)).toEqual(["abc", "de…"]);
+  test("wrap は折り返し、行数を超えたら省略の印で切る", () => {
+    expect(wrap("abcdefgh", 3, 2)).toEqual(["abc", `de${ICON.ellipsis}`]);
     expect(wrap("abcd", 3, 2)).toEqual(["abc", "d"]);
   });
 });
