@@ -98,7 +98,7 @@ const joined = (...parts: string[]) => parts.filter(Boolean).join(" ");
 
 function agentMark(a: AgentNode, c: BoardPaints) {
   if (!a.alive) return c.dim(ICON.finished);
-  if (a.resumable) return c.text(ICON.resume);
+  if (a.resumable) return c.dim(ICON.resume);
   return c.mark(a.status)(statusGlyph(a.status));
 }
 
