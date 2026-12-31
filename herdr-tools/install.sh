@@ -18,7 +18,9 @@ echo "== ws と mod をビルドする（dist/ws、dist/mods/agent-board/、dist
 run bash -c "cd '$HERE' && bun install --frozen-lockfile >/dev/null && bun run build"
 echo "== ws を $BIN_DIR/ws に置く"
 run mkdir -p "$BIN_DIR"
-run cp "$HERE/dist/ws" "$BIN_DIR/ws"
+# 動いている ws に cp で上書きすると、macOS が次から起動した ws を強制終了する
+run cp "$HERE/dist/ws" "$BIN_DIR/ws.new"
+run mv -f "$BIN_DIR/ws.new" "$BIN_DIR/ws"
 echo "== Claude Code の skill（ws の使い方）を $SKILLS_DIR/ws に置く"
 run mkdir -p "$SKILLS_DIR/ws"
 run cp "$HERE/ws/skill/SKILL.md" "$SKILLS_DIR/ws/SKILL.md"
