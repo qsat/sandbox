@@ -5,7 +5,7 @@ import { resumable, type AgentNode } from "./domain/agent";
 import { makeLocator } from "./domain/locate";
 import { buildTree, mainRepositoryOf, pathsToInspect, type PathInspection } from "./domain/tree";
 import { openWindows, sameUsage } from "./domain/usage";
-import type { AgentRuntime, PromptColorThemes, SessionTitles, UsageStore, WorkspaceSource } from "./ports";
+import type { AgentRuntime, PromptColorThemes, SessionScreens, SessionTitles, UsageStore, WorkspaceSource } from "./ports";
 
 interface WsCoreOptions {
   home?: string;
@@ -16,6 +16,7 @@ interface WsCoreOptions {
   stopWaitMs?: number;
   usageStore?: UsageStore;
   sessionTitles?: SessionTitles;
+  sessionScreens?: SessionScreens;
   promptColorThemes?: PromptColorThemes;
   nowEpochSec?: () => number;
 }
@@ -76,8 +77,16 @@ export class WsCore {
     return openWindows(stored, this.now());
   }
 
+  /** hook・statusLine を呼んだ会話を表示しているエージェント */
+  private async agentIdShowingSession(stdin: string, env: Record<string, string | undefined>) {
+    const sessionId = sessionIdFromSessionStartHook(stdin);
+    const screen = (sessionId && (await this.opts.sessionScreens?.screenOf(sessionId, env))) || "current";
+    if (screen === "hidden") return undefined;
+    return screen === "current" ? this.runtime.agentIdOfCurrentProcess(env) : this.runtime.agentIdOfProcess(screen);
+  }
+
   async recordContextUsageFromStatusLine(stdin: string, env: Record<string, string | undefined>) {
-    const id = this.runtime.agentIdOfCurrentProcess(env);
+    const id = await this.agentIdShowingSession(stdin, env);
     if (!id) return { recorded: false, reason: "not-in-runtime" } as const;
     const used = contextUsedPercentageFromStatusLine(stdin);
     if (used === undefined) return { recorded: false, reason: "no-context" } as const;
@@ -179,7 +188,7 @@ export class WsCore {
    * タイトルが読めず、再開で別の会話が開く）
    */
   async recordClaudeSessionFromHook(stdin: string, env: Record<string, string | undefined>) {
-    const id = this.runtime.agentIdOfCurrentProcess(env);
+    const id = await this.agentIdShowingSession(stdin, env);
     if (!id) return { recorded: false, reason: "not-in-runtime" } as const;
     if (!isInteractiveClaudeSession(env)) return { recorded: false, reason: "not-interactive" } as const;
     const sessionId = sessionIdFromSessionStartHook(stdin);
@@ -193,7 +202,7 @@ export class WsCore {
    * statusLine は対話のセッションだけが呼ぶので、hook で子のセッションの ID に書き換わった記録が、ここで元に戻る
    */
   async recordClaudeSessionFromStatusLine(stdin: string, env: Record<string, string | undefined>) {
-    const id = this.runtime.agentIdOfCurrentProcess(env);
+    const id = await this.agentIdShowingSession(stdin, env);
     if (!id) return { recorded: false, reason: "not-in-runtime" } as const;
     if (!isInteractiveClaudeSession(env)) return { recorded: false, reason: "not-interactive" } as const;
     const sessionId = sessionIdFromSessionStartHook(stdin);

@@ -10,6 +10,7 @@ describe("withoutClaudeCodeSession", () => {
       CLAUDE_CODE_CHILD_SESSION: "1",
       CLAUDE_CODE_ENTRYPOINT: "cli",
       CLAUDE_CODE_SESSION_ID: "s",
+      CLAUDE_JOB_DIR: "/h/.claude/jobs/a",
       CLAUDE_PID: "123",
       AI_AGENT: "claude-code",
       CLAUDE_CODE_USE_BEDROCK: "1",

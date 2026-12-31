@@ -6,6 +6,7 @@ export * from "./domain/pr-worktree";
 export * from "./domain/worktree-lifecycle";
 export * from "./ports";
 export * from "./ws-core";
+export { ClaudeSessionScreens } from "./claude-session-screens";
 export { ClaudeSessionTitles } from "./claude-session-titles";
 export { ClaudeThemeFiles } from "./claude-theme-files";
 export { GhqWorkspaceSource } from "./ghq-workspace-source";

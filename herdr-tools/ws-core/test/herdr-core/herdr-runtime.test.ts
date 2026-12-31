@@ -1,6 +1,21 @@
 import { describe, expect, test } from "bun:test";
+import { HcClient } from "../../src/herdr-core/hc-client";
 import type { HcTerminal } from "../../src/herdr-core/hc-terminal";
-import { isAgentTerminal, isShell, toAgentRecord, uniqueTerminalName } from "../../src/herdr-core/herdr-runtime";
+import { HerdrRuntime, isAgentTerminal, isShell, toAgentRecord, uniqueTerminalName } from "../../src/herdr-core/herdr-runtime";
+
+test("ほかのプロセスがいるエージェントは、そのプロセスの環境変数で分かる", async () => {
+  const runtime = new HerdrRuntime(new HcClient());
+  const start = (env: Record<string, string>) => Bun.spawn([process.execPath, "-e", "setTimeout(() => {}, 20_000)"], { env });
+  const inside = start({ HC_TERMINAL_ID: "t74", OTHER: "x" });
+  const outside = start({ OTHER: "x" });
+  try {
+    expect(await runtime.agentIdOfProcess(inside.pid)).toBe("t74");
+    expect(await runtime.agentIdOfProcess(outside.pid)).toBeUndefined();
+  } finally {
+    inside.kill();
+    outside.kill();
+  }
+});
 
 describe("端末名（core の規則: 英小文字・数字・-・_ の1〜32文字）", () => {
   test("<repo>-<branch> を slug 化（= や大文字・/ は使えない）", () => {

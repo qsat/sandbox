@@ -1,4 +1,5 @@
 import { basename } from "@herdr-tools/utils/basename";
+import { run } from "@herdr-tools/utils/run";
 import { toAgentStatus, type AgentRecord } from "../domain/agent";
 import type { AgentRuntime, AgentStartSpec } from "../ports";
 import type { HcClient } from "./hc-client";
@@ -112,6 +113,11 @@ export class HerdrRuntime implements AgentRuntime {
 
   agentIdOfCurrentProcess(env: Record<string, string | undefined>) {
     return env.HC_TERMINAL_ID || undefined;
+  }
+
+  async agentIdOfProcess(pid: number) {
+    const { stdout } = await run("ps", ["eww", "-o", "command=", "-p", String(pid)], { timeoutMs: 2_000 });
+    return [...stdout.matchAll(/\sHC_TERMINAL_ID=(\S+)/g)].at(-1)?.[1];
   }
 
   attachCommand(id: string) {

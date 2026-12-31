@@ -16,7 +16,7 @@ export WS_PANES_MAX=8
 export XDG_CACHE_HOME="$TMP/cache"
 export XDG_CONFIG_HOME="$TMP/config"
 export HERDR_APP_HOME="$TMP/herdr-app"
-unset TMUX TMUX_PANE
+unset TMUX TMUX_PANE CLAUDE_JOB_DIR
 
 ws() { bun "$ROOT/cli.ts" "$@"; }
 # -f /dev/null: 利用者の ~/.tmux.conf（prefix が C-Space、hook あり）を読まない。設定は後で tmux/config/tmux.conf だけを source-file する

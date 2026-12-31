@@ -21,6 +21,7 @@ herdr-tools/
 │   ├── ports.ts                  AgentRuntime / WorkspaceSource / UsageStore / SessionTitles（単体テストで偽物に差し替える継ぎ目）
 │   ├── ws-core.ts                WsCore: snapshot / resume / startAgent / stopAgent / recordClaudeSessionFromHook / removeAgents / 利用上限と context 使用率の記録
 │   ├── claude-code.ts            会話の再開コマンド、SessionStart hook と statusLine の入力、会話の記録の場所とセッションのタイトル（custom-title・ai-title の行）の読み取り
+│   ├── claude-session-screens.ts SessionScreens の実装（`~/.claude/sessions/<pid>.json` から、会話を表示している端末を探す）
 │   ├── claude-session-titles.ts  SessionTitles の実装（会話の記録の末尾 64KB から、無ければ末尾 32MB からタイトルを読む）
 │   ├── ghq-workspace-source.ts   WorkspaceSource の実装（ghq と git worktree list で worktree を見つける）
 │   ├── git-cli.ts                git の呼び出し（-C <worktree>、.git に書かない読み取り、失敗を例外にする）
@@ -638,6 +639,8 @@ Claude Code は statusLine のコマンドに `rate_limits.five_hour` / `rate_li
 | `claude.session` | Claude のセッションID | SessionStart hook（起動・再開・/clear・compact のたびに最新を指す）。対話のセッション（`CLAUDE_CODE_ENTRYPOINT` が `cli`）のときだけ記録する。エージェントの端末の中でスクリプトが呼ぶ `claude -p` などのセッションも同じ hook を呼ぶが、記録しない。statusLine（`ws statusline`）も、渡されたセッションID が記録と違えば記録し直す |
 | `claude.context` | context の使用率（整数の %） | `ws statusline`（自分の端末に、値が変わったときだけ） |
 | `claude.theme` | エージェント専用の Claude Code のテーマの名前（`ws-<8 桁の 16 進>`） | `ws new --color`・`ws create --color`。`ws color` がこれでテーマのファイルを引く |
+
+Claude Code がバックグラウンドで動かす会話のプロセスは、最初に起動した端末の `$HC_TERMINAL_ID` を持ったまま、別の端末に表示されることがある。`claude.session` と `claude.context` は、`~/.claude/sessions/<pid>.json` の `jobId` と `parkedJobId` の対応から、その会話を表示している端末に記録する。どの端末にも表示されていない会話は記録しない。
 
 ラベル無しで手で起動したエージェントは cwd から対応を推定する（git の toplevel で判定するので `repo` と `repo=branch` は混ざらない）。
 

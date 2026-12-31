@@ -64,6 +64,9 @@ class InMemoryRuntime implements AgentRuntime {
   agentIdOfCurrentProcess(env: Record<string, string | undefined>) {
     return env.FAKE_AGENT;
   }
+  async agentIdOfProcess(pid: number) {
+    return `a${pid}`;
+  }
   attachCommand(id: string) {
     return `fake attach ${id}`;
   }
@@ -154,6 +157,20 @@ describe("WsCore", () => {
     expect(await core.recordClaudeSessionFromHook('{"session_id":"main"}', { FAKE_AGENT: "a1", CLAUDE_CODE_ENTRYPOINT: "cli" })).toEqual({ recorded: true });
     expect(await core.recordClaudeSessionFromHook('{"session_id":"child"}', { FAKE_AGENT: "a1", CLAUDE_CODE_ENTRYPOINT: "sdk-cli" })).toEqual({ recorded: false, reason: "not-interactive" });
     expect(rt.agents[0]!.claudeSessionId).toBe("main");
+  });
+
+  test("別の端末に表示されている会話は、表示している端末に記録し、呼び出し元の端末の記録は変えない", async () => {
+    const rt = new InMemoryRuntime();
+    const core = new WsCore(rt, source(), { sessionScreens: { screenOf: async (id) => (id === "bg" ? 2 : "hidden") } });
+    await core.startAgent(WT);
+    await core.startAgent(WT);
+    const env = { FAKE_AGENT: "a1" };
+    const statusLine = (id: string, used: number) => JSON.stringify({ session_id: id, context_window: { used_percentage: used } });
+    expect(await core.recordClaudeSessionFromHook(statusLine("bg", 1), env)).toEqual({ recorded: true });
+    await core.recordContextUsageFromStatusLine(statusLine("bg", 32), env);
+    expect(await core.recordClaudeSessionFromStatusLine(statusLine("before", 57), env)).toEqual({ recorded: false, reason: "not-in-runtime" });
+    expect(await core.recordContextUsageFromStatusLine(statusLine("before", 57), env)).toEqual({ recorded: false, reason: "not-in-runtime" });
+    expect(rt.agents.map((a) => [a.claudeSessionId, a.contextUsedPercentage])).toEqual([[undefined, undefined], ["bg", 32]]);
   });
 
   test("statusLine: 記録と違う会話IDなら記録し直し、同じなら書かない", async () => {
