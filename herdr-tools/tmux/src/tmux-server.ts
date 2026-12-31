@@ -325,6 +325,10 @@ export class TmuxServer {
     return [this.bin, ...this.argv(["attach-session", "-t", exact(target)])];
   }
 
+  async killPane(paneId: string) {
+    await this.exec(["kill-pane", "-t", paneId]);
+  }
+
   async killSession(name: string) {
     await this.exec(["kill-session", "-t", exact(name)]);
   }

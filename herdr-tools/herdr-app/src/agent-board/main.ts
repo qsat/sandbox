@@ -44,9 +44,10 @@ const TRACK_OPACITY = 0.6;
 type Theme = RowTheme & Record<"solid" | "solid_foreground" | "popover" | "unknown", Color>;
 
 type AgentRow = Extract<BoardRow, { kind: "agent" }>;
+type PaneRow = Extract<BoardRow, { kind: "pane" }>;
 type WorktreeRow = Extract<BoardRow, { kind: "worktree" }>;
 
-type ButtonLook = "secondary" | "outline" | "primary" | "quiet" | "plain" | "alert" | "danger";
+type ButtonLook = "secondary" | "outline" | "primary" | "quiet" | "plain" | "muted" | "white" | "positive" | "alert" | "danger";
 
 interface ConfirmRequest {
   title: string;
@@ -96,6 +97,8 @@ const DONE_NOTICE_FRAME_MS = 300;
 const DONE_NOTICE_CHECK_MS = 1000;
 /** done のアイコンの不透明度（直後の 10 秒間の点滅が終わった後） */
 const DONE_OPACITY = BOARD_COLORS.doneOpacity;
+/** worktree の行の、tmux セッションを閉じる x ボタンのアイコンの色 */
+const WHITE: Color = "#ffffff";
 const HOURGLASS_SIZE = 12;
 /** working の砂時計が、濃い → 薄い → 濃いと 1 往復する時間（ミリ秒） */
 const WORKING_BLINK_MS = 1200;
@@ -162,8 +165,14 @@ function styled(el: Element, look: ButtonLook, t: Theme) {
       return el.text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.ansi1));
     case "plain":
       return el.text_color(t.foreground).hover((s) => s.bg(t.hover));
+    case "muted":
+      return el.text_color(t.muted).hover((s) => s.bg(t.hover));
+    case "white":
+      return el.text_color(WHITE).hover((s) => s.bg(t.hover));
     case "outline":
       return el.h(ROW_HEIGHT - 4).text_size(11).border_1().border_color(t.dim).text_color(t.foreground).hover((s) => s.bg(t.hover));
+    case "positive":
+      return el.text_color(t.ansi2).hover((s) => s.bg(t.hover));
     case "alert":
       return el.text_color(t.ansi1).hover((s) => s.bg(t.hover));
     case "danger":
@@ -385,8 +394,25 @@ export default class AgentBoard extends View {
   }
 
   closeSessionButton(row: WorktreeRow, t: Theme) {
-    return button({ id: `close:${row.key}`, icon: "x", tooltip: "この worktree のエージェントをすべて止めて、tmux セッションを閉じる（x）", look: "plain" }, t, () =>
+    return button({ id: `close:${row.key}`, icon: "x", tooltip: "この worktree のエージェントをすべて止めて、tmux セッションを閉じる（x）", look: "white" }, t, () =>
       this.askConfirm(this.closeSessionRequest(row)),
+    );
+  }
+
+  closePaneRequest(row: PaneRow): ConfirmRequest {
+    return {
+      title: `ペイン ${row.label} を閉じますか？`,
+      body: "tmux のペインを閉じ、その中のプログラムを終了します。保存していない編集は失われます。",
+      busy: "閉じています…",
+      icon: "x",
+      action: "閉じる",
+      args: wsArgsFor(row, "close")!,
+    };
+  }
+
+  closePaneButton(row: PaneRow, t: Theme) {
+    return button({ id: `close-pane:${row.key}`, icon: "x", tooltip: "このペインを閉じ、その中のプログラムを終了する（x）", look: "muted" }, t, () =>
+      this.askConfirm(this.closePaneRequest(row)),
     );
   }
 
@@ -466,7 +492,8 @@ export default class AgentBoard extends View {
         return base
           .pl(PROCESS_INDENT)
           .on_click((_e, cx) => this.clickRow(row, cx))
-          .child(this.info([div().text_color(t.muted).child(row.label)]));
+          .child(this.info([div().text_color(t.muted).child(row.label)]))
+          .child(this.closePaneButton(row, t));
       case "agent": {
         const color = statusColor(t, row.rawStatus);
         return base
@@ -477,7 +504,7 @@ export default class AgentBoard extends View {
           .child(this.info([div().child(row.label), ...statusText(row, color), ...this.contextPie(row, t), this.tags(row.tags, t)]))
           .when(row.canResume, (el) =>
             el.child(
-              button({ id: `resume:${row.key}`, icon: "play", tooltip: "再開: claude --resume で会話を再開する（R）", look: "plain" }, t, (cx) =>
+              button({ id: `resume:${row.key}`, icon: "play", tooltip: "再開: claude --resume で会話を再開する（R）", look: "positive" }, t, (cx) =>
                 this.runRow(row, "resume", cx),
               ),
             ),
@@ -552,6 +579,7 @@ export default class AgentBoard extends View {
     if (!hit) return false;
     if (hit.action === "stop" && hit.row.kind === "agent") this.askConfirm(this.stopRequest(hit.row));
     else if (hit.action === "close" && hit.row.kind === "worktree") this.askConfirm(this.closeSessionRequest(hit.row));
+    else if (hit.action === "close" && hit.row.kind === "pane") this.askConfirm(this.closePaneRequest(hit.row));
     else this.runRow(hit.row, hit.action, cx);
     return true;
   }

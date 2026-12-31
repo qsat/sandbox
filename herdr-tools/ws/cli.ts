@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { join, resolve as resolvePath } from "node:path";
 import { expandHome } from "@herdr-tools/utils/expand-home";
 import { agentsInMissingWorktrees, looksLikePath, prWorktreeMessage, worktreeCreatedMessage } from "@herdr-tools/ws-core";
-import { itemId, itemLabel, parseEditFile, parseHunkSource, renderText, runUi, sessionsOfMissingWorktrees, toListJson, usageLine } from "@herdr-tools/tmux";
+import { isPaneId, itemId, itemLabel, parseEditFile, parseHunkSource, renderText, runUi, sessionsOfMissingWorktrees, toListJson, usageLine } from "@herdr-tools/tmux";
 import { composeFromEnv } from "./src/compose-from-env";
 import { readAppTheme } from "./src/read-app-theme";
 import { readDefaultClaudeArgs } from "./src/read-default-claude-args";
@@ -28,7 +28,8 @@ const USAGE = `ws - エージェントを workspace > worktree > agent で一覧
   ws stop <agent>                                  エージェントを止め、終了を待って一覧から消す（<agent> は id か名前）
   ws color <agent> <色>                            --color を付けて起動したエージェントの、プロンプトの枠の線の色を変える（起動中のセッションに反映される）
   ws close [<ref>] [--stop-agents]                 ref（既定は今いる worktree）の tmux セッションを閉じる。エージェントは止めない。
-                                                   --stop-agents を付けると、その worktree のエージェントをすべて止めて一覧から消してから閉じる
+                                                   --stop-agents を付けると、その worktree のエージェントをすべて止めて一覧から消してから閉じる。
+                                                   ref が tmux のペインの id（%12）なら、そのペインだけを閉じる
   ws panes [-a] [--pane <pane_id>] [--max <n>]     今の worktree のエージェントを agents ウィンドウに並べる（他の場所の会話ペインは移して集める）
   ws next [--prev] [--client <name> | --from-app] [--list]
                                                    blocked → done → idle の順の列を巡回（3 秒以内に続けて押すと前回の続き、間が空くと先頭から。--prev で後ろへ。--list は移動せず列を順に出す。--from-app は移動後に Ghostty を前に出す）
@@ -183,6 +184,11 @@ async function main(argv: string[]) {
     }
     case "close": {
       const ref = p.positional[0] ?? ".";
+      if (isPaneId(ref)) {
+        const closed = await nav.closePane(ref);
+        process.stdout.write(`closed ${closed.pane}\n`);
+        return 0;
+      }
       const r = await nav.closeSessionOf(looksLikePath(ref) ? absolutePathFromCwd(ref) : ref, { stopAgents: has(p, "--stop-agents") });
       for (const id of r.stopped) process.stdout.write(`stopped ${id}\n`);
       process.stdout.write(r.closed ? `closed ${r.session}\n` : `skip ${ref}: ${r.reason}\n`);

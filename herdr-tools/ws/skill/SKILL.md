@@ -40,7 +40,7 @@ which ws && ws list --json
 | `ws stop <agent>` | ユーザーがそのエージェントの停止を頼んだとき | エージェントを止めて一覧から消す |
 | `--color <色>` を付けた `ws new`・`ws create` | ユーザーが色を指定して起動を頼んだとき | プロンプトの枠の線をその色にして起動する。色は `#rrggbb`・`#rgb`・`rgb(r,g,b)`・`ansi256(n)`・`ansi:<名前>` |
 | `ws color <agent> <色>` | ユーザーがそのエージェントの色の変更を頼んだとき | `--color` を付けて起動したエージェントの、プロンプトの枠の線の色を変える。起動中のセッションにそのまま反映される |
-| `ws close [<ref>] [--stop-agents]` | ユーザーが頼んだとき | worktree の tmux セッションを閉じる。エージェントは止まらない。`--stop-agents` を付けると、その worktree のエージェントをすべて止めてから閉じる |
+| `ws close [<ref>] [--stop-agents]` | ユーザーが頼んだとき | worktree の tmux セッションを閉じる。エージェントは止まらない。`--stop-agents` を付けると、その worktree のエージェントをすべて止めてから閉じる。ref が tmux のペインの id（`%12`）なら、そのペインだけを閉じる |
 | `ws prune --yes` | ユーザーが `--dry-run` の結果を見て頼んだとき | セッションとエージェントを片付ける |
 | `ws hunk ...` / `ws edit ...` | ユーザーが「開いて」と頼んだとき | ユーザーの画面が hunk・エディタへ移る。`ws hunk` に `--sidebar` を付けると、hunk のファイルツリーも出す |
 | `--dry-run` の無い `ws go`、`--list` の無い `ws next`・`ws step`、`ws panes`、`ws ui`、`ws sidebar` | 呼ばない | ユーザーのキー操作用。ユーザーの画面が移る |

@@ -304,6 +304,13 @@ export class TmuxNavigator {
     return { rows, current, moved: target, message: undefined };
   }
 
+  /** tmux のペインを 1 つ閉じる（ws close %12）。ペインの中のプログラムは終わる。セッションの最後のペインなら、セッションも閉じる */
+  async closePane(paneId: string) {
+    if (!(await this.tmux.paneInfo(paneId))) throw new Error(`ペインが見つかりません: ${paneId}`);
+    await this.tmux.killPane(paneId);
+    return { closed: true, pane: paneId } as const;
+  }
+
   /**
    * worktree の tmux セッションを閉じる（ws close）。stopAgents なら、先にその worktree のエージェントをすべて止めて一覧から消す。
    * 呼び出したエージェント自身がその worktree にいるときは、自分を止めることになるので、何も止めずに断る。

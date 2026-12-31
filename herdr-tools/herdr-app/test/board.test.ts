@@ -119,14 +119,16 @@ describe("ペインの行", () => {
       ["t2", false],
     ]);
   });
-  test("クリック → ws go %12 --from-app。停止・閉じる・新規・再開は何もしない", () => {
+  test("クリック → ws go %12 --from-app。閉じる → ws close %12。停止・新規・再開は何もしない", () => {
     expect(wsArgsFor(pane, "go")).toEqual(["go", "%12", "--from-app"]);
-    for (const action of ["stop", "close", "new", "resume"] as const) expect(wsArgsFor(pane, action)).toBeNull();
+    expect(wsArgsFor(pane, "close")).toEqual(["close", "%12"]);
+    for (const action of ["stop", "new", "resume"] as const) expect(wsArgsFor(pane, action)).toBeNull();
   });
-  test("j / k で選べて、Enter で移動し、s / x / n では何も起きない", () => {
+  test("j / k で選べて、Enter で移動し、x でペインを閉じる。s / n / R では何も起きない", () => {
     expect(moveSelection(rows, "worktree:/g/o/api", 1)).toBe("pane:%12");
     expect(keyActionFor(rows, "pane:%12", "enter")).toMatchObject({ action: "go" });
-    for (const k of ["s", "x", "n", "shift-r"]) expect(keyActionFor(rows, "pane:%12", k)).toBeNull();
+    expect(keyActionFor(rows, "pane:%12", "x")).toMatchObject({ action: "close", row: { kind: "pane", key: "%12" } });
+    for (const k of ["s", "n", "shift-r"]) expect(keyActionFor(rows, "pane:%12", k)).toBeNull();
   });
 });
 

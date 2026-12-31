@@ -86,7 +86,7 @@ export function nextList(previous: ListedTree, r: { ok: boolean; stdout: string;
 
 export function wsArgsFor(row: BoardRow, action: BoardAction): string[] | null {
   if (row.kind === "workspace") return null;
-  if (row.kind === "pane") return action === "go" ? ["go", row.key, "--from-app"] : null;
+  if (row.kind === "pane") return action === "go" ? ["go", row.key, "--from-app"] : action === "close" ? ["close", row.key] : null;
   switch (action) {
     case "go":
       return ["go", row.key, "--from-app"];

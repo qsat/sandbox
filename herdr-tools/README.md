@@ -116,6 +116,7 @@ mod は TypeScript で書き、`bun build` で `herdr` / `gpui-kit` だけを外
 | エージェントを止める | `ws stop <agent>`（止めて一覧から消す。`<agent>` は `ws go` と同じく id か名前）。claude の中なら `/exit` | エージェントの停止ボタン（■ のアイコン。確認のダイアログで「停止する」か Enter で止める。「キャンセル」か Esc で取りやめる）。終了済みなら「削除」。再開できる行には停止ボタンを出さない（`s` では止められる） |
 | worktree の tmux セッションを閉じる | 一覧で `x` → `y`。または `ws close [<worktree>]`。どちらもエージェントは止めない。`ws close <worktree> --stop-agents` は、その worktree のエージェントをすべて止めて一覧から消してから閉じる | worktree の行の x ボタンか `x` キー（tmux セッションがある行に出る。確認のダイアログで「閉じる」か Enter）。その worktree のエージェントもすべて止めて一覧から消す（`ws close <worktree> --stop-agents`） |
 | 未コミットの変更のファイルを $EDITOR で開く | `ws edit <worktree> --file <path>`（tmux のグローバルな環境の EDITOR が nvim なら、worktree の tmux セッションごとに 1 つの nvim（`edit` ウィンドウ）に開かせて移る。nvim でなければファイルごとのウィンドウ） | worktree-changes のファイルの行を押す（または選んで `Enter`） |
+| tmux のペインを 1 つ閉じる | `ws close %12`（ペインの id を渡す。ペインの中のプログラムは終わる） | ペインの行の x ボタンか `x` キー（確認のダイアログで「閉じる」か Enter） |
 | 片付ける | `ws destroy <worktree>`（エージェントを止め、worktree とマージ済みのブランチを消し、tmux セッションを閉じる）。または claude を `/exit` → `gwq remove` → 必要なら `ws prune` | — |
 
 ### コマンド
@@ -133,7 +134,7 @@ ws destroy <worktree> [--force] [--dry-run]      worktree のエージェント�
 ws resume <agent> [--no-default-claude-args]     再開できるなら claude --resume <id> <既定の引数> を送る（何度呼んでも安全）
 ws stop <agent>                                  エージェントを止め、終了を待って一覧から消す（<agent> は id か名前。エージェントでない端末は触らない）
 ws color <agent> <色>                            --color を付けて起動したエージェントの、プロンプトの枠の線の色を変える（下の「エージェントごとのプロンプトの枠の色」を参照）
-ws close [<ref>] [--stop-agents]                 ref（既定は今いる worktree）の tmux セッションを閉じる。エージェントは herdr-core で動き続ける。--stop-agents を付けると、その worktree のエージェントをすべて止めて一覧から消してから閉じる（呼び出したエージェント自身がその worktree にいるときは、何も止めずに失敗する）
+ws close [<ref>] [--stop-agents]                 ref（既定は今いる worktree）の tmux セッションを閉じる。エージェントは herdr-core で動き続ける。--stop-agents を付けると、その worktree のエージェントをすべて止めて一覧から消してから閉じる（呼び出したエージェント自身がその worktree にいるときは、何も止めずに失敗する）。ref が tmux のペインの id（%12）なら、そのペインだけを閉じる
 ws panes [-a] [--pane <pane_id>] [--max <n>]     今の worktree のエージェントを agents ウィンドウに並べる（会話ペインが無ければ開き、他の場所にあれば移して集める）
 ws next [--prev] [--client <name> | --from-app] [--list]
                                                  blocked → done → idle の順の列（同じ status の中は status になった時刻が新しい順。working と動いていないものは除く）を巡回し、エージェントの会話ペインへ移動。3 秒以内に続けて押すと、前回の列の順のまま前回移った先の次へ進む（--prev で後ろへ。前回の列のエージェントが 1 つも列に残っていなければ、今の列の端から回り直す）。3 秒以上空くと今いる場所は数えず、列の先頭（--prev なら最後）へ移る。前回の列と移った先は `~/.cache/herdr-tools/next-last.json` に記録する（--list は移動せず、列を「ID・名前・status・status になった時刻・workspace・worktree」で順に出す。--from-app は移動後に Ghostty を前に出し、候補が無いときは標準エラーにも出す）
