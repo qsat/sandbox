@@ -31,6 +31,11 @@ export function parsePullRequest(stdout: string): PullRequestSummary | undefined
   } catch {
     return undefined;
   }
+  return summaryOf(v);
+}
+
+/** gh の JSON の 1 件から読む。プルリクエストでなければ undefined */
+export function summaryOf(v: any): PullRequestSummary | undefined {
   if (typeof v?.number !== "number") return undefined;
   const state =
     v.state === "MERGED" ? "merged"

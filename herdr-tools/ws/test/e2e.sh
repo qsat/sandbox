@@ -536,5 +536,24 @@ ui_drive "$UI" GKx 'wait:Will stop 1 agent' y 'wait:Removed: unlisted' q
 check "そのリポジトリのエージェントだけを止め、ほかのリポジトリのものは残す" "$(listed "$REMOVED_AGENT") $(listed "$KEPT_AGENT")" "no yes"
 ws stop "$KEPT_AGENT" >/dev/null
 
+echo "ui の P（プルリクエストの一覧）"
+cat >"$TMP/gh" <<GH
+#!/bin/sh
+echo "\$@" >>"$TMP/gh-calls"
+case "\$*" in
+  "pr list"*) echo '[{"number":15,"title":"newer","state":"OPEN","headRefName":"x","baseRefName":"main","updatedAt":"2026-02-02T00:00:00Z"},{"number":12,"title":"older","state":"OPEN","headRefName":"feat-auth","baseRefName":"main","updatedAt":"2026-01-01T00:00:00Z"}]' ;;
+  "pr view 12 --json"*) echo '{"number":12,"headRefName":"feat-auth","isCrossRepository":false}' ;;
+esac
+GH
+chmod +x "$TMP/gh"
+git init -q --bare "$TMP/origin.git"
+git -C "$API" remote add origin "$TMP/origin.git"
+git -C "$API" push -q origin main feat-auth
+ws go "$API" --client "$CLIENT"
+GH_BIN="$TMP/gh" ui_drive "$UI" P 'wait:#12' j $'\r' 'wait:Opened PR #12' /newer $'\r' 'wait:Opened PR #15' q $'\e' $'\e' sleep:0.2 q
+check "選んだもの・絞り込んだものを Enter でブラウザーに開き、一覧は出たまま" "$(grep -- --web "$TMP/gh-calls" | tr '\n' ' ')" "pr view 12 --web pr view 15 --web "
+GH_BIN="$TMP/gh" ui_drive "$UI" P 'wait:#12' jw sleep:2 q
+check "w でそのブランチの worktree へ移る" "$(client_session)" "api=feat-auth"
+
 echo
 echo "E2E: $pass checks passed"

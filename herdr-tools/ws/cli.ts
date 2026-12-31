@@ -281,7 +281,7 @@ async function main(argv: string[]) {
     case "ui": {
       // tmux の popup の中には TMUX_PANE が無い。ペインで動いていれば、移動しても閉じずに残る
       const pane = process.env.TMUX ? process.env.TMUX_PANE : undefined;
-      await runUi(nav, { client: str(p, "--client"), residentPane: pane, theme: readAppTheme(), foldedPath: cacheFile("ui-folded.json"), widthPath: sidebarWidthFile });
+      await runUi(nav, { client: str(p, "--client"), residentPane: pane, theme: readAppTheme(), foldedPath: cacheFile("ui-folded.json"), widthPath: sidebarWidthFile, preparePrWorktree: (repository, number) => prWorktrees.prepare(repository, number) });
       if (pane) await nav.sidebar.close(pane);
       return 0;
     }

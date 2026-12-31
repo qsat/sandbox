@@ -5,6 +5,7 @@ import type { AgentNode, ClaudeUsage } from "@herdr-tools/ws-core";
 import { agentAt, agentTitle, cursorAt, filterWords, isSelectable, isStop, isWaiting, scrollTo, type BoardRow, type countByStatus, type Cursor } from "./board";
 import { isOpenable, type BranchChanges, type ChangeRow, type OpenCommit } from "../plans/branch-changes";
 import type { PullRequestLookup, PullRequestSummary } from "../plans/pull-request";
+import { isOfBranch, PR_LIST_LIMIT, type PullRequestItem } from "../plans/pull-requests";
 import type { BoardPaints, Paint } from "./colors";
 import { commandIcon, ICON, statusGlyph } from "./icons";
 import { pad, spread, truncate, visibleWidth, withBackground, wrap } from "./screen";
@@ -39,6 +40,8 @@ export interface Screen {
   pullRequest?: PullRequestLookup;
   /** あれば、一覧の代わりに worktree の変更とコミットを出す */
   changes?: ChangesScreen;
+  /** あれば、一覧の代わりにリポジトリのプルリクエストを出す（changes とは同時に出さない） */
+  pullRequests?: PullRequestsScreen;
   loaded: boolean;
   counts: ReturnType<typeof countByStatus>;
   usage: ClaudeUsage;
@@ -58,6 +61,27 @@ export interface ChangesScreen {
   open?: OpenCommit;
   /** data と open から組んだ行 */
   rows: ChangeRow[];
+  sel: number;
+  top: number;
+}
+
+export interface PullRequestsScreen {
+  /** workspace のパス */
+  workspace: string;
+  /** gh を実行する worktree の場所 */
+  path: string;
+  repository: string;
+  /** このブランチのものを先頭に出す */
+  branch?: string;
+  /** マージ・クローズしたものも出す */
+  all: boolean;
+  query: string;
+  filtering: boolean;
+  /** まだ読めていなければ undefined */
+  items?: PullRequestItem[];
+  error?: string;
+  /** items を絞り込んで並べたもの */
+  rows: PullRequestItem[];
   sel: number;
   top: number;
 }
@@ -178,8 +202,9 @@ function headerLines(s: Screen, width: number) {
   const candidates = [segments.map((u) => u.full).join("  "), segments.map((u) => u.short).join(" "), segments.map((u) => u.bare).join(" ")];
   const usage = candidates.find((text) => visibleWidth(left) + visibleWidth(text) + 1 <= width) ?? "";
   if (s.changes) return [spread(left, usage, width)];
-  const found = s.rows.filter(isSelectable).length;
-  const filter = s.filtering || s.query ? [spread(`${c.accent(s.adding ? "+" : ICON.search)}  ${s.query}${s.filtering ? "\x1b[7m \x1b[0m" : ""}`, c.dim(`${found}`), width)] : [];
+  const found = s.pullRequests ? s.pullRequests.rows.length : s.rows.filter(isSelectable).length;
+  const { query, filtering } = s.pullRequests ?? s;
+  const filter = filtering || query ? [spread(`${c.accent(s.adding ? "+" : ICON.search)}  ${query}${filtering ? "\x1b[7m \x1b[0m" : ""}`, c.dim(`${found}`), width)] : [];
   return [spread(left, usage, width), ...filter];
 }
 
@@ -198,11 +223,57 @@ function pullRequestLine(s: Screen) {
   const found = s.pullRequest;
   if (!found) return "";
   if (found.kind !== "found") return c.dim(`${ICON.pullRequest}  ${found.kind === "none" ? "No PR" : "PR unavailable"}`);
-  const { number, state, ci } = found.pr;
-  const [word, paint] = PR_STATE[state];
-  const ciPaint = { failed: c.danger, running: c.status("working"), passed: c.added };
-  // 終わったものの CI は、もう見ることが無いので出さない
-  return joined(paint(c)(`${ICON.pullRequest}  #${number} ${word}`), ci && state !== "merged" && state !== "closed" ? `${c.muted("CI")} ${ciPaint[ci](statusGlyph(CI_STATUS[ci]))}` : "");
+  return summaryLine(found.pr, c);
+}
+
+/** 終わったものの CI は、もう見ることが無いので出さない */
+function ciMark({ ci, state }: PullRequestSummary, c: BoardPaints) {
+  if (!ci || state === "merged" || state === "closed") return "";
+  return { failed: c.danger, running: c.status("working"), passed: c.added }[ci](statusGlyph(CI_STATUS[ci]));
+}
+
+function summaryLine(pr: PullRequestSummary, c: BoardPaints) {
+  const [word, paint] = PR_STATE[pr.state];
+  const ci = ciMark(pr, c);
+  return joined(paint(c)(`${ICON.pullRequest}  #${pr.number} ${word}`), ci && `${c.muted("CI")} ${ci}`);
+}
+
+/** 状態は番号の色でも分かるので、狭いときは語を省いて題名に幅を使う */
+const PR_WORD_MIN_WIDTH = 40;
+const PR_WORDS_SHOWN: ReadonlySet<PullRequestSummary["state"]> = new Set<PullRequestSummary["state"]>(["draft", "changes", "approved", "merged", "closed"]);
+
+function pullRequestRowText(pr: PullRequestItem, s: Screen, words: string[], numberWidth: number, width: number) {
+  const c = s.colors;
+  const [word, paint] = PR_STATE[pr.state];
+  const shownWord = width >= PR_WORD_MIN_WIDTH && PR_WORDS_SHOWN.has(pr.state) ? paint(c)(word) : "";
+  const title = highlight(pr.title, words, pr.state === "merged" || pr.state === "closed" ? c.muted : c.text, c.matched);
+  return spread(`${paint(c)(`#${pr.number}`.padStart(numberWidth))} ${title}`, joined(shownWord, `${ciMark(pr, c) || " "} ${c.dim(elapsed(pr.updatedMs, s.nowMs).padStart(3))}`), width);
+}
+
+function pullRequestLines(s: Screen, v: PullRequestsScreen, width: number, height: number) {
+  const c = s.colors;
+  const count = v.items ? `${v.items.length}${v.items.length === PR_LIST_LIMIT ? "+" : ""}` : "";
+  const title = spread(`${c.accent("‹")} ${c.repository(v.repository)} ${c.muted(`${ICON.pullRequest}  ${v.all ? "All PRs" : "Open PRs"}`)}`, c.dim(count), width);
+  const top = scrollTo(v.top, v.sel, v.rows.length, height - 1);
+  const words = filterWords(v.query);
+  const numberWidth = Math.max(0, ...v.rows.map((pr) => `#${pr.number}`.length));
+  const rows = v.rows.slice(top, top + height - 1).map((pr, i) => {
+    const text = pullRequestRowText(pr, s, words, numberWidth, width - 1);
+    if (top + i === v.sel) return withBackground((s.focused ? c.strong : c.dim)("▌") + text, s.focused ? c.bg.selected : c.bg.selectedUnfocused);
+    return (isOfBranch(pr, v.branch) ? c.branch("▎") : " ") + text;
+  });
+  const empty = !v.items ? "Loading…" : v.query ? "No matches" : v.all ? "No PRs" : "No open PRs (a: all)";
+  // 前に読めた一覧があれば、読み直しに失敗しても出しておく
+  const note = v.rows.length > 0 ? [] : v.error ? wrap(v.error, width - 1, 3).map((l) => c.danger(l)) : [c.dim(empty)];
+  const lines = [...rows, ...note.map((l) => pad(` ${l}`, width))];
+  return { lines: [title, ...Array.from({ length: height - 1 }, (_, i) => lines[i] ?? pad("", width))], top };
+}
+
+function pullRequestBrief(s: Screen, v: PullRequestsScreen, width: number) {
+  const c = s.colors;
+  const pr = v.rows[v.sel];
+  if (!pr) return ["", "", ""];
+  return [c.strong(truncate(pr.title, width)), joined(summaryLine(pr, c), c.muted(pr.author)), joined(pr.fork ? c.dim("fork") : "", c.branch(pr.head), c.dim(`→ ${pr.base}`))];
 }
 
 function workspaceBrief(r: Extract<BoardRow, { kind: "workspace" }>, c: BoardPaints, width: number) {
@@ -319,6 +390,19 @@ const CHANGE_KEYS: [string, string][] = [
   ["q", "Close"],
 ];
 
+const PULL_REQUEST_KEYS: [string, string][] = [
+  ["j k ↓ ↑", "Move"],
+  ["C-d C-u", "Half page"],
+  ["g G", "First / last"],
+  ["Enter b", "Open on GitHub"],
+  ["/", "Filter"],
+  ["w", "Go to worktree"],
+  ["a", "Open only / all"],
+  ["r", "Reload"],
+  ["P Esc", "Back to list"],
+  ["q", "Close"],
+];
+
 const KEYS: [string, string][] = [
   ["j k ↓ ↑", "Move"],
   ["h l ← →", "Select in row"],
@@ -334,6 +418,7 @@ const KEYS: [string, string][] = [
   ["s", "Stop / delete"],
   ["x", "Close / remove"],
   ["d", "Changes, commits"],
+  ["P", "Pull requests"],
   ["b", "Open on GitHub"],
   ["p", "Detailed rows"],
   ["a", "All ghq worktrees"],
@@ -342,8 +427,8 @@ const KEYS: [string, string][] = [
 
 function helpLines(s: Screen, width: number, height: number) {
   const c = s.colors;
-  if (s.changes) {
-    const lines = CHANGE_KEYS.map(([k, what]) => ` ${pad(c.accent(k), 8)} ${c.text(what)}`);
+  if (s.changes || s.pullRequests) {
+    const lines = (s.changes ? CHANGE_KEYS : PULL_REQUEST_KEYS).map(([k, what]) => ` ${pad(c.accent(k), 8)} ${c.text(what)}`);
     return Array.from({ length: height }, (_, i) => pad(lines[i] ?? "", width));
   }
   const keys = [...KEYS, ...(s.resident ? ([["Esc", "Back to pane"], ["q", "Close"]] as [string, string][]) : ([["q Esc", "Close"]] as [string, string][]))];
@@ -376,9 +461,10 @@ export function renderScreen(s: Screen, size: Size) {
   const wide = isWide(size);
   const width = wide ? Math.max(40, Math.min(56, Math.floor(size.columns * 0.36))) : size.columns - 1; // 狭いときの右の 1 桁は、境界線を消している設定でも隣のペインとくっつかないための余白
   const header = headerLines(s, width);
-  const brief = !wide && size.rows >= DETAIL_MIN_ROWS && !s.help ? [`${rule("─".repeat(width - 3))} ${s.colors.dim("?")} `, ...[...(s.changes ? changeBrief(s, s.changes, width - 1) : briefLines(s, width - 1)), pullRequestLine(s)].map((l) => pad(` ${l}`, width))] : [];
+  const brieflyIn = (w: number) => (s.pullRequests ? pullRequestBrief(s, s.pullRequests, w) : [...(s.changes ? changeBrief(s, s.changes, w) : briefLines(s, w)), pullRequestLine(s)]);
+  const brief = !wide && size.rows >= DETAIL_MIN_ROWS && !s.help ? [`${rule("─".repeat(width - 3))} ${s.colors.dim("?")} `, ...brieflyIn(width - 1).map((l) => pad(` ${l}`, width))] : [];
   const body = Math.max(1, size.rows - header.length - brief.length);
-  const list = s.help ? { lines: helpLines(s, width, body), top: s.top } : s.changes ? changeLines(s, s.changes, width, body) : listLines(s, width, body);
+  const list = s.help ? { lines: helpLines(s, width, body), top: s.top } : s.pullRequests ? pullRequestLines(s, s.pullRequests, width, body) : s.changes ? changeLines(s, s.changes, width, body) : listLines(s, width, body);
   const left = [...header, ...list.lines, ...brief].slice(0, size.rows);
   const notice = noticeLines(s, width);
   // 詳細の行のうち、上から重ねる。詳細を出していなければ、いちばん下に重ねる
@@ -386,9 +472,10 @@ export function renderScreen(s: Screen, size: Size) {
   if (!wide) return { lines: left.map((l) => `${l} `), top: list.top, pageSize: body };
 
   const rightWidth = size.columns - width - 3;
-  const info = s.changes ? [...changeBrief(s, s.changes, rightWidth), pullRequestLine(s), "", "", "", "", ""].map((l) => pad(l, rightWidth)) : detailLines(s, rightWidth, 8);
+  const replaced = !!s.changes || !!s.pullRequests;
+  const info = replaced ? [...brieflyIn(rightWidth), "", "", "", "", ""].map((l) => pad(l, rightWidth)) : detailLines(s, rightWidth, 8);
   const previewHeight = Math.max(0, size.rows - info.length - 2);
-  const tail = (s.changes ? [] : s.preview).slice(-previewHeight);
+  const tail = (replaced ? [] : s.preview).slice(-previewHeight);
   const right = [pad("", rightWidth), ...info, rule("─".repeat(rightWidth)), ...Array.from({ length: previewHeight }, (_, i) => pad(tail[i] ?? "", rightWidth) + RESET)];
   return { lines: left.map((l, i) => `${l} ${rule("│")} ${right[i] ?? pad("", rightWidth)}`), top: list.top, pageSize: body };
 }

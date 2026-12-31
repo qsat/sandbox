@@ -1,9 +1,12 @@
 import { run } from "@herdr-tools/utils/run";
 import { GitCli } from "@herdr-tools/ws-core";
 import { isNoPullRequest, parsePullRequest, PR_VIEW_ARGS, type PullRequestLookup } from "./plans/pull-request";
+import { parsePullRequestList, prListArgs } from "./plans/pull-requests";
 
 /** gh の応答を待つ上限。つながらないときに、一覧の操作を塞ぎ続けないため */
 const GH_TIMEOUT_MS = 15_000;
+/** 100 件の CI の結果を集めるのに、大きなリポジトリでは 9 秒ほどかかる */
+const GH_LIST_TIMEOUT_MS = 40_000;
 
 /** worktree やコミットの GitHub のページを gh でブラウザーに開き（返すのは何を開いたか）、プルリクエストを調べる */
 export class GithubPage {
@@ -41,6 +44,19 @@ export class GithubPage {
     return pr ? { kind: "found", pr } : { kind: "unavailable" };
   }
 
+  /** リポジトリのプルリクエスト。all なら、マージ・クローズしたものも */
+  async pullRequests(worktree: string, all: boolean) {
+    const r = await this.run(worktree, prListArgs(all), GH_LIST_TIMEOUT_MS);
+    if (r.code !== 0) throw new Error(`gh pr list: ${r.stderr.trim().split("\n")[0] || `exit ${r.code}`}`);
+    return parsePullRequestList(r.stdout);
+  }
+
+  async openPullRequest(worktree: string, number: number) {
+    const r = await this.run(worktree, ["pr", "view", String(number), "--web"]);
+    if (r.code !== 0) throw new Error(`gh pr view: ${r.stderr.trim().split("\n")[0] || `exit ${r.code}`}`);
+    return `Opened PR #${number}`;
+  }
+
   /** 今のブランチ。既定のブランチと detached HEAD では undefined */
   private async topicBranch(worktree: string) {
     const [head, remoteHead] = await Promise.all(["HEAD", "refs/remotes/origin/HEAD"].map((ref) => this.git.read(worktree, ["symbolic-ref", "--quiet", "--short", ref])));
@@ -54,7 +70,7 @@ export class GithubPage {
     if (r.code !== 0) throw new Error(`gh browse: ${r.stderr.trim().split("\n")[0] || `exit ${r.code}`}`);
   }
 
-  private run(cwd: string, args: string[]) {
-    return run(this.gh, args, { cwd, timeoutMs: GH_TIMEOUT_MS, env: { GH_PROMPT_DISABLED: "1" } });
+  private run(cwd: string, args: string[], timeoutMs = GH_TIMEOUT_MS) {
+    return run(this.gh, args, { cwd, timeoutMs, env: { GH_PROMPT_DISABLED: "1" } });
   }
 }

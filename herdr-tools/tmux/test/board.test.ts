@@ -6,7 +6,8 @@ import { boardRows, currentCursor, cursorAt, initialCursor, isSelectable, moveBy
 import { boardColors } from "../src/ui/colors";
 import { commandIcon, ICON, statusGlyph } from "../src/ui/icons";
 import { visibleWidth } from "../src/ui/screen";
-import { renderScreen, type ChangesScreen, type Screen } from "../src/ui/view";
+import type { PullRequestItem } from "../src/plans/pull-requests";
+import { renderScreen, type ChangesScreen, type PullRequestsScreen, type Screen } from "../src/ui/view";
 
 const A = "/g/github.com/x/a";
 const B = "/g/github.com/x/b";
@@ -179,8 +180,12 @@ describe("画面", () => {
   const changed: BranchChanges = { base: "origin/main", uncommitted: [{ mark: "M", path: "src/とても長いフォルダー/a.ts", add: 1200, del: 34, staged: "partly" }, { mark: "?", path: "b.ts" }], commits: [{ hash: "h1", short: "h1", author: "a", timeSec: 0, subject: "ログイン画面を直す".repeat(5) }] };
   const CHANGES: ChangesScreen = { path: A, repository: "api", branch: "feat", data: changed, rows: changeRows(changed, { hash: "h1", files: [{ mark: "D", path: "x/c.ts", del: 3 }] }), sel: 1, top: 0 };
 
+  const pr = (number: number, more: Partial<PullRequestItem> = {}): PullRequestItem => ({ number, title: "とても長い題名".repeat(8), state: "open", ci: "passed", author: "alice", head: "feat/login", base: "main", updatedMs: 0, fork: false, ...more });
+  const items = [pr(9), pr(123456, { state: "changes", ci: "failed" }), pr(7, { state: "merged", fork: true, head: "main" })];
+  const PRS: PullRequestsScreen = { workspace: A, path: A, repository: "a", branch: "main", all: false, query: "", filtering: false, items, rows: items, sel: 1, top: 0 };
+
   test("どの大きさ・状態でも、行数と幅が画面ちょうどになる（はみ出すと表示が崩れる）", () => {
-    const states: Partial<Screen>[] = [{}, { expanded: true }, { help: true }, { filtering: true, query: "ログイン" }, ...[false, true].map((loaded) => ({ filtering: true, adding: { loaded }, rows: [], at: { row: 0 } })), { filtering: true, query: "x/a", adding: { loaded: true }, rows: candidates("x/a"), at: { row: 1, ref: A } }, { confirm: "とても長い質問".repeat(10) }, { message: { text: "とても長い失敗の理由".repeat(10), error: true } }, { message: { text: "済" } }, { rows: detailed, at: { row: 2, ref: "t1" } }, { rows: board(Array.from({ length: 9 }, (_, i) => agent(`t${i}`, A, "idle"))), at: { row: 1, ref: "t8" } }, { rows: [], at: { row: 0 } }, ...[[], [A]].map((folded) => ({ rows: board(AGENTS, "", { expanded: true, folded, more: [{ path: "/g/wt/idle", exists: true, toplevel: "/g/wt/idle", commonDir: `${A}/.git`, branch: "idle" }] }), at: { row: 0, ref: `workspace:${A}` } })), { changes: CHANGES }, { changes: CHANGES, help: true }, { pullRequest: { kind: "found", pr: { number: 123456, title: "長い題名".repeat(20), state: "changes", ci: "running" } } }, { changes: CHANGES, pullRequest: { kind: "none" } }, { changes: { ...CHANGES, data: undefined, rows: [] } }];
+    const states: Partial<Screen>[] = [{}, { expanded: true }, { help: true }, { filtering: true, query: "ログイン" }, ...[false, true].map((loaded) => ({ filtering: true, adding: { loaded }, rows: [], at: { row: 0 } })), { filtering: true, query: "x/a", adding: { loaded: true }, rows: candidates("x/a"), at: { row: 1, ref: A } }, { confirm: "とても長い質問".repeat(10) }, { message: { text: "とても長い失敗の理由".repeat(10), error: true } }, { message: { text: "済" } }, { rows: detailed, at: { row: 2, ref: "t1" } }, { rows: board(Array.from({ length: 9 }, (_, i) => agent(`t${i}`, A, "idle"))), at: { row: 1, ref: "t8" } }, { rows: [], at: { row: 0 } }, ...[[], [A]].map((folded) => ({ rows: board(AGENTS, "", { expanded: true, folded, more: [{ path: "/g/wt/idle", exists: true, toplevel: "/g/wt/idle", commonDir: `${A}/.git`, branch: "idle" }] }), at: { row: 0, ref: `workspace:${A}` } })), { changes: CHANGES }, { changes: CHANGES, help: true }, { pullRequest: { kind: "found", pr: { number: 123456, title: "長い題名".repeat(20), state: "changes", ci: "running" } } }, { changes: CHANGES, pullRequest: { kind: "none" } }, { changes: { ...CHANGES, data: undefined, rows: [] } }, ...[{}, { filtering: true, query: "題名" }, { items: undefined, rows: [] }, { items: [], rows: [], all: true }, { items: undefined, rows: [], error: "とても長い失敗の理由".repeat(10) }].map((more) => ({ pullRequests: { ...PRS, ...more } })), { pullRequests: PRS, help: true }];
     for (const columns of [20, 28, 42, 99, 100, 160])
       for (const r of [8, 11, 12, 50])
         for (const st of states) {
@@ -218,6 +223,16 @@ describe("画面", () => {
     expect([show({ kind: "none" }), show({ kind: "unavailable" })].map((l) => l.at(-1)!.trim().slice(3))).toEqual(["No PR", "PR unavailable"]);
     expect(show({ kind: "found", pr }, { row: 1, ref: A }).at(-2)!.trim()).toBe("ログインを直す");
     expect(show({ kind: "found", pr }, undefined, 120).join("")).toContain("ログインを直す");
+  });
+  test("プルリクエストの一覧では、番号をそろえて題名と CI を並べ、選んだものの状態・作者・ブランチを下に出す", () => {
+    const lines = renderScreen({ ...screen, pullRequests: { ...PRS, rows: items.map((p) => ({ ...p, title: `t${p.number}` })) }, nowMs: 180_000 }, { columns: 50, rows: 30 }).lines.map((l) => plain(l).trimEnd());
+    expect(lines.slice(1, 5)).toEqual([
+      expect.stringMatching(/^‹ a .+Open PRs +3$/),
+      expect.stringMatching(new RegExp(`^      #9 t9 +${statusGlyph("done")}  3m$`)),
+      expect.stringMatching(new RegExp(`^▌#123456 t123456 +Needs fix ${statusGlyph("error")}  3m$`)),
+      expect.stringMatching(/^      #7 t7 +Merged    3m$/),
+    ]);
+    expect(lines.slice(-3).map((l) => l.trim())).toEqual(["t123456", `${ICON.pullRequest}  #123456 Needs fix CI ${statusGlyph("error")} alice`, "feat/login → main"]);
   });
   test("時間は、人を待っているエージェントの行にだけ出す。ほかは下の詳細に出す", () => {
     const show = (status: AgentRecord["status"]) => renderScreen({ ...screen, rows: board([agent("t1", A, status, { statusMs: 0 })]), at: { row: 1, ref: "t1" }, nowMs: 180_000 }, { columns: 28, rows: 30 }).lines.map(plain);

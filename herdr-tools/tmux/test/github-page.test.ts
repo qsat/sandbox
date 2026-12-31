@@ -73,6 +73,15 @@ test("プルリクエストを調べる。既定のブランチでは問い合�
   expect(calls()).toEqual([]);
 });
 
+test("一覧で選んだプルリクエストを開く。gh の失敗は、理由の 1 行目を伝える", async () => {
+  prError("");
+  expect(await page.openPullRequest(dir, 12)).toBe("Opened PR #12");
+  expect(calls()).toEqual(["pr view 12 --web"]);
+  prError("not logged in\nhint");
+  await expect(page.openPullRequest(dir, 12)).rejects.toThrow("gh pr view: not logged in");
+  await expect(page.pullRequests(dir, false)).rejects.toThrow("gh pr list: not logged in");
+});
+
 test("gh の答えから、いま何を待っているかと CI の結果を読む", () => {
   const of = (v: object) => parsePullRequest(JSON.stringify({ number: 1, title: "t", state: "OPEN", isDraft: false, reviewDecision: "", ...v }));
   const states = [{ state: "MERGED", reviewDecision: "APPROVED" }, { state: "CLOSED" }, { isDraft: true }, { reviewDecision: "CHANGES_REQUESTED" }, { reviewDecision: "APPROVED" }, { reviewDecision: "REVIEW_REQUIRED" }];
