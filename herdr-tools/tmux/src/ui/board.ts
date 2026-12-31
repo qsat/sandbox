@@ -19,27 +19,26 @@ interface Selectable {
 
 /**
  * カーソル。worktree の行は、worktree 自身と中のエージェントのどれかを指すので、行の番号に加えて ref を持つ。
- * ref は ws go に渡せる（選べる行が無ければ無い）
+ * ref は、リポジトリ名の行を除いて ws go に渡せる（止まれる行が無ければ無い）
  */
 export interface Cursor {
   row: number;
   ref?: string;
 }
 
-/** underRepository は、上の worktree の行が見出しを兼ねていて、1 段浅く置けること */
-type Nested = Selectable & { underRepository?: boolean };
-
 export type BoardRow =
-  | { kind: "workspace"; workspace: WorkspaceNode; waiting: number; hidden: number }
-  /** repository があれば、workspace の見出しを兼ねる行（見せる worktree が 1 つだけのとき） */
-  | ({ kind: "worktree"; hasSession: boolean; paneIds: string[]; /** 行の中にアイコンで並べるエージェント（詳しい表示では自分の行を持つので空） */ agents: AgentNode[]; /** 今いるところ（行の中のエージェントか、worktree 自身） */ currentRef?: string; repository?: { workspace: WorkspaceNode; hidden: number } } & Selectable)
-  | ({ kind: "agent"; agent: AgentNode; attached: boolean } & Nested)
-  | ({ kind: "pane"; command: string } & Nested);
+  /** foldRef は Cursor の ref。ws go には渡せない。絞り込み中は畳めず、カーソルも止まらない */
+  | { kind: "workspace"; foldRef: string; foldable: boolean; folded: boolean; workspace: WorkspaceNode; waiting: AgentNode[]; hidden: number; /** 畳んだ中に、今いるところがある */ current: boolean }
+  | ({ kind: "worktree"; hasSession: boolean; paneIds: string[]; /** 行の中にアイコンで並べるエージェント（詳しい表示では自分の行を持つので空） */ agents: AgentNode[]; /** 今いるところ（行の中のエージェントか、worktree 自身） */ currentRef?: string } & Selectable)
+  | ({ kind: "agent"; agent: AgentNode; attached: boolean } & Selectable)
+  | ({ kind: "pane"; command: string } & Selectable);
 
 export interface BoardOptions {
   query?: string;
   /** エージェントとペインにも 1 行ずつ使い、エージェントもセッションも無い worktree も出す */
   expanded?: boolean;
+  /** 畳んだ workspace のパス */
+  folded?: ReadonlySet<string>;
 }
 
 export type SelectableRow = Extract<BoardRow, Selectable>;
@@ -93,7 +92,7 @@ function inUse(wt: WorktreeNode, idx: TmuxIndex) {
   return wt.agents.length > 0 || !!idx.sessionOf(wt.path) || !wt.exists;
 }
 
-export function boardRows(tree: Tree, idx: TmuxIndex, { query = "", expanded = false }: BoardOptions = {}): BoardRow[] {
+export function boardRows(tree: Tree, idx: TmuxIndex, { query = "", expanded = false, folded }: BoardOptions = {}): BoardRow[] {
   const words = filterWords(query);
   // 絞り込み中は、タイトルやコマンド名で当てはまったものが見えるよう、行に広げる
   const detailed = expanded || words.length > 0;
@@ -103,9 +102,12 @@ export function boardRows(tree: Tree, idx: TmuxIndex, { query = "", expanded = f
     const hidden = workspace.worktrees.length - shown.length;
     const found = shown.flatMap((wt) => rowsOfWorktree(workspace, wt, idx, words, detailed) ?? []);
     if (found.length === 0) return [];
-    if (found.length === 1) return [{ ...found[0]!.heading, repository: { workspace, hidden } }, ...found[0]!.children.map((c) => ({ ...c, underRepository: true }))];
-    const waiting = workspace.worktrees.flatMap((wt) => wt.agents).filter(isWaiting).length;
-    return [{ kind: "workspace", workspace, waiting, hidden }, ...found.flatMap((f) => [f.heading, ...f.children])];
+    const foldable = words.length === 0;
+    const isFolded = foldable && !!folded?.has(workspace.path);
+    const waiting = workspace.worktrees.flatMap((wt) => wt.agents).filter(isWaiting).sort(urgentFirst);
+    const current = isFolded && found.some((f) => f.heading.currentRef !== undefined);
+    const name: BoardRow = { kind: "workspace", foldRef: `workspace:${workspace.path}`, foldable, folded: isFolded, workspace, waiting, hidden, current };
+    return isFolded ? [name] : [name, ...found.flatMap((f) => [f.heading, ...f.children])];
   });
 }
 
@@ -113,8 +115,14 @@ export function isSelectable(r: BoardRow | undefined): r is SelectableRow {
   return !!r && r.kind !== "workspace" && !r.headingOnly;
 }
 
+/** カーソルが止まれる行か。リポジトリ名の行は、移る先ではないが、畳むために止まれる */
+export function isStop(r: BoardRow | undefined) {
+  return isSelectable(r) || (r?.kind === "workspace" && r.foldable);
+}
+
 /** 行の中で選べるもの。左から順 */
 function refsIn(r: BoardRow | undefined) {
+  if (r?.kind === "workspace") return r.foldable ? [r.foldRef] : [];
   if (!isSelectable(r)) return [];
   return r.kind === "worktree" ? [r.ref, ...r.agents.map((a) => a.id)] : [r.ref];
 }
@@ -124,7 +132,7 @@ const urgentFirst = (a: AgentNode, b: AgentNode) => Number(isWaiting(b)) - Numbe
 /** 行に来たときに指すもの。エージェントがいれば、いちばん急ぐもの */
 export function cursorAt(rows: BoardRow[], row: number): Cursor {
   const r = rows[row];
-  if (!isSelectable(r)) return { row };
+  if (!isSelectable(r)) return { row, ref: refsIn(r)[0] };
   return { row, ref: (r.kind === "worktree" ? [...r.agents].sort(urgentFirst)[0]?.id : undefined) ?? r.ref };
 }
 
@@ -143,9 +151,9 @@ export function moveInRow(rows: BoardRow[], at: Cursor, delta: 1 | -1): Cursor {
 
 const indexesOf = (rows: BoardRow[], ok: (r: BoardRow) => boolean) => rows.flatMap((r, i) => (ok(r) ? [i] : []));
 
-/** delta 行ぶん（選べる行だけを数えて）動く。端で止まる */
+/** delta 行ぶん（止まれる行だけを数えて）動く。端で止まる */
 export function moveBy(rows: BoardRow[], from: number, delta: number) {
-  return moveAmong(indexesOf(rows, isSelectable), from, delta);
+  return moveAmong(indexesOf(rows, isStop), from, delta);
 }
 
 /** 止まれる行の番号（stops。小さい順）の中で、delta だけ動く */
@@ -160,24 +168,24 @@ function waitingAgents(rows: BoardRow[]) {
   return rows.flatMap((r, row) => (r.kind === "agent" ? [r.agent] : r.kind === "worktree" ? r.agents : []).filter(isWaiting).map((agent) => ({ row, ref: agent.id, agent })));
 }
 
-/** 次（delta が負なら前）の待っているエージェントへ。端では反対の端へ回る。無ければ動かない */
+/** 次（delta が負なら前）の待っているエージェントへ。畳んだ中にいれば、そのリポジトリ名の行へ。端では反対の端へ回る。無ければ動かない */
 export function moveToWaiting(rows: BoardRow[], at: Cursor, delta: 1 | -1): Cursor {
   const place = (c: Cursor) => c.row * 1000 + refsIn(rows[c.row]).indexOf(c.ref ?? "");
-  const stops = waitingAgents(rows).map(({ row, ref }) => ({ row, ref }));
+  const stops = rows.flatMap((r, row) => (r.kind === "workspace" ? (r.folded && r.waiting.length ? [{ row, ref: r.foldRef }] : []) : waitingAgents([r]).map(({ ref }) => ({ row, ref }))));
   const ahead = delta > 0 ? stops.find((c) => place(c) > place(at)) : stops.findLast((c) => place(c) < place(at));
   return ahead ?? stops.at(delta > 0 ? 0 : -1) ?? at;
 }
 
-/** 次の workspace の先頭の行へ。前へは、今の workspace の途中ならその先頭へ、先頭なら 1 つ前の workspace へ */
+/** 次のリポジトリ名の行へ。前へは、今のリポジトリの途中ならその名前の行へ、名前の行にいれば 1 つ前のリポジトリへ */
 export function moveToWorkspace(rows: BoardRow[], from: number, delta: 1 | -1) {
-  const tops = indexesOf(rows, (r) => r.kind === "workspace" || (r.kind === "worktree" && !!r.repository)).map((i) => moveBy(rows, i, 0));
+  const tops = indexesOf(rows, (r) => r.kind === "workspace").map((i) => moveBy(rows, i, 0));
   return (delta > 0 ? tops.find((i) => i > from) : tops.findLast((i) => i < from)) ?? from;
 }
 
-/** 開いたとき: いちばん急ぐ待っているエージェント → 今いるところ → 先頭 */
+/** 開いたとき: いちばん急ぐ待っているエージェント → 今いるところ → 先頭の worktree */
 export function initialCursor(rows: BoardRow[]): Cursor {
   const urgent = waitingAgents(rows).sort((a, b) => attentionRank(a.agent) - attentionRank(b.agent))[0];
-  return urgent ? { row: urgent.row, ref: urgent.ref } : (currentCursor(rows) ?? cursorAt(rows, moveBy(rows, 0, 0)));
+  return urgent ? { row: urgent.row, ref: urgent.ref } : (currentCursor(rows) ?? cursorAt(rows, Math.max(0, rows.findIndex(isSelectable))));
 }
 
 /** 今いるところ */
@@ -195,6 +203,8 @@ export function reselect(rows: BoardRow[], at: Cursor): Cursor {
     // 行にしていたペインを畳んだときは、その worktree
     const folded = rows.findIndex((r) => isSelectable(r) && r.kind === "worktree" && r.paneIds.includes(at.ref!));
     if (folded >= 0) return { row: folded, ref: (rows[folded] as SelectableRow).ref };
+    const foldedWorkspace = rows.findIndex((r) => r.kind === "workspace" && r.folded && r.workspace.worktrees.some((wt) => wt.path === at.ref || wt.agents.some((a) => a.id === at.ref)));
+    if (foldedWorkspace >= 0) return cursorAt(rows, foldedWorkspace);
   }
   return cursorAt(rows, moveBy(rows, Math.min(at.row, rows.length - 1), 0));
 }

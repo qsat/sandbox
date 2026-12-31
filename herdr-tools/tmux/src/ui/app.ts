@@ -143,7 +143,15 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
     previewTimer = setTimeout(() => void loadPreview(), 60); // 押し続けている間は読まない
   };
 
-  const rowsNow = () => (view ? boardRows(view.snap.tree, view.idx, { query: s.query, expanded: s.expanded || s.all }) : []);
+  /** 畳んだ workspace のパス。この画面を閉じるまで覚える */
+  const folded = new Set<string>();
+  const rowsNow = () => (view ? boardRows(view.snap.tree, view.idx, { query: s.query, expanded: s.expanded || s.all, folded }) : []);
+
+  const toggleFold = (path: string) => {
+    if (!folded.delete(path)) folded.add(path);
+    s.rows = rowsNow();
+    select(reselect(s.rows, s.at));
+  };
 
   const setQuery = (query: string) => {
     if (!view) return;
@@ -426,6 +434,10 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
           return select(moveToWaiting(s.rows, s.at, 1));
         case "prevWaiting":
           return select(moveToWaiting(s.rows, s.at, -1));
+        case "filterAll":
+          s.all = true;
+          s.filtering = true;
+          return void reload();
         case "filter":
           s.filtering = true;
           return;
@@ -466,8 +478,11 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
           s.rows = rowsNow();
           return select(reselect(s.rows, before));
         }
-        case "go":
+        case "go": {
+          const row = s.rows[s.at.row];
+          if (row?.kind === "workspace" && row.foldable) return toggleFold(row.workspace.path);
           return r && void goWith(() => nav.goRef(s.at.ref ?? r.ref, { client: opts.client }));
+        }
         case "new":
           return r && r.kind !== "pane" ? void goWith(() => nav.startAgentAndGo(r.worktree.path, {}, { client: opts.client })) : undefined;
         case "resume":

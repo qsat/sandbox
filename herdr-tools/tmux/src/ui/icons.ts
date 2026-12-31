@@ -11,6 +11,7 @@ export const ICON = {
   ellipsis: "\uf141",
   child: "\uf149",
   finished: "\uf00d",
+  folded: "\uf054",
 };
 
 /**

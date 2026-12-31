@@ -286,6 +286,14 @@ check "絞り込んで Enter → そこへ移動して閉じる" "$(client_sessi
 UI_EXIT=0
 ui_drive "$UI" jjq || UI_EXIT=$?
 check "q で閉じる" "exit=$UI_EXIT" "exit=0"
+UNLISTED="$GHQ_ROOT/github.com/o/unlisted"
+git init -q -b main "$UNLISTED"
+ui_drive "$UI" /unlisted $'\r' sleep:1 q $'\e' sleep:0.2 q
+check "/ では、一覧に出ていないリポジトリは見つからない" "$(t has-session -t =unlisted 2>/dev/null && echo 1 || echo 0)" "0"
+ui_drive "$UI" +unlisted sleep:2 $'\r' sleep:1 q $'\e' sleep:0.2 q
+check "+ なら ghq の全 worktree から見つかり、Enter で移る" "$(client_session)" "unlisted"
+ws go "$FEAT" --client "$CLIENT"
+t kill-session -t =unlisted
 
 echo "ui の d（変更とコミット）"
 echo staged > "$FEAT/e2e-staged.txt"; git -C "$FEAT" add e2e-staged.txt; echo new > "$FEAT/e2e-new.txt"
@@ -318,6 +326,13 @@ check "左端に、高さいっぱいで開いてフォーカスを移す" "$(t 
 check "サイドバーはペインの一覧に出さない" "$(ws list --json | jq --arg p "$SIDE" '[.workspaces[].worktrees[].tmux.panes[] | select(.paneId==$p)] | length')" "0"
 check "サイドバーにいる間も、今いる行は直前のペイン" "$(current_row)" "pane:$API_PANE"
 until_ok side_shows 'feat-auth'
+t send-keys -t "$SIDE" g Enter
+side_hides() { ! side_shows "$1"; }
+until_ok side_hides 'feat-auth'
+check "リポジトリ名の行で Enter を押すと、worktree を畳む" "$(side_shows 'feat-auth' && echo shown || echo hidden)" "hidden"
+t send-keys -t "$SIDE" Enter
+until_ok side_shows 'feat-auth'
+check "もう一度 Enter を押すと、開く" "$(side_shows 'feat-auth' && echo shown || echo hidden)" "shown"
 ws sidebar --pane "$SIDE"
 check "サイドバーの中で呼ぶと、出したまま元のペインへ戻る" "$(client_at '#{pane_id}') $(side_pane)" "$API_PANE $SIDE"
 ws sidebar --pane "$API_PANE"
@@ -363,10 +378,10 @@ echo "close（tmux セッションを閉じる。エージェントは止めな�
 has_session() { if t has-session -t "=$1" 2>/dev/null; then echo yes; else echo no; fi; }
 ws go "$FEAT" --client "$CLIENT" # 閉じるセッションを見ていると、クライアントごと切り離される
 check "閉じる前は api のセッションがある" "$(has_session api)" "yes"
-# 並びは木の順で固定なので、先頭の行は本体（main）の worktree
-ui_drive "$UI" gxn sleep:1 q
+# 並びは木の順で固定なので、先頭はリポジトリ名の行、その次が本体（main）の worktree
+ui_drive "$UI" gjxn sleep:1 q
 check "一覧で x のあと y 以外を押すと閉じない" "$(has_session api)" "yes"
-ui_drive "$UI" gxy 'wait:Closed: api' q
+ui_drive "$UI" gjxy 'wait:Closed: api' q
 check "一覧で x → y で閉じる" "$(has_session api)" "no"
 check "閉じたことを一覧に出す" "$(out_has "$UI" 'Closed: api' && echo 1 || echo 0)" "1"
 check "セッションが無ければ何もしない" "$(ws close "$API")" "skip $API: no-session"

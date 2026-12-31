@@ -18,7 +18,7 @@ describe("actionOf", () => {
   });
   test("絞り込み中は、文字のキーを操作に使わない", () => {
     expect(actionOf("s", false)).toBe("stop");
-    for (const key of "jksxnRaqg?/") expect(actionOf(key, true)).toBeUndefined();
+    for (const key of "jksxnRaqg?/+") expect(actionOf(key, true)).toBeUndefined();
     expect([isPrintable("s"), isPrintable("日"), isPrintable("\x1b[5~"), isPrintable("\x01")]).toEqual([true, true, false, false]);
   });
 });
