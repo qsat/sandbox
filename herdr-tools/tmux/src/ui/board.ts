@@ -111,6 +111,16 @@ export function boardRows(tree: Tree, idx: TmuxIndex, { query = "", expanded = f
   });
 }
 
+/** 一覧に加える worktree の候補。場所（リポジトリ・ブランチ）で絞り、エージェントやペインは探さない。打つまでは出さない */
+export function worktreeCandidates(tree: Tree, idx: TmuxIndex, query: string): BoardRow[] {
+  const words = filterWords(query);
+  if (words.length === 0) return [];
+  return tree.workspaces.flatMap((workspace): BoardRow[] => {
+    const found = workspace.worktrees.filter((wt) => wt.exists).flatMap((wt) => rowsOfWorktree(workspace, wt, idx, words, true)?.heading ?? []).filter((r) => !r.headingOnly);
+    return found.length ? [{ kind: "workspace", foldRef: `workspace:${workspace.path}`, foldable: false, folded: false, workspace, waiting: [], hidden: 0, current: false }, ...found] : [];
+  });
+}
+
 export function isSelectable(r: BoardRow | undefined): r is SelectableRow {
   return !!r && r.kind !== "workspace" && !r.headingOnly;
 }
@@ -164,14 +174,18 @@ export function moveAmong(stops: number[], from: number, delta: number) {
   return stops[Math.max(0, Math.min(stops.length - 1, here + delta))]!;
 }
 
-function waitingAgents(rows: BoardRow[]) {
-  return rows.flatMap((r, row) => (r.kind === "agent" ? [r.agent] : r.kind === "worktree" ? r.agents : []).filter(isWaiting).map((agent) => ({ row, ref: agent.id, agent })));
+/** 待っているエージェントと、それを指すカーソル。畳んだ中にいれば、いちばん急ぐものをリポジトリ名の行で指す */
+function waitingStops(rows: BoardRow[]) {
+  return rows.flatMap((r, row) => {
+    if (r.kind === "workspace") return r.folded ? r.waiting.slice(0, 1).map((agent) => ({ row, ref: r.foldRef, agent })) : [];
+    return (r.kind === "agent" ? [r.agent] : r.kind === "worktree" ? r.agents : []).filter(isWaiting).map((agent) => ({ row, ref: agent.id, agent }));
+  });
 }
 
 /** 次（delta が負なら前）の待っているエージェントへ。畳んだ中にいれば、そのリポジトリ名の行へ。端では反対の端へ回る。無ければ動かない */
 export function moveToWaiting(rows: BoardRow[], at: Cursor, delta: 1 | -1): Cursor {
   const place = (c: Cursor) => c.row * 1000 + refsIn(rows[c.row]).indexOf(c.ref ?? "");
-  const stops = rows.flatMap((r, row) => (r.kind === "workspace" ? (r.folded && r.waiting.length ? [{ row, ref: r.foldRef }] : []) : waitingAgents([r]).map(({ ref }) => ({ row, ref }))));
+  const stops = waitingStops(rows).map(({ row, ref }) => ({ row, ref }));
   const ahead = delta > 0 ? stops.find((c) => place(c) > place(at)) : stops.findLast((c) => place(c) < place(at));
   return ahead ?? stops.at(delta > 0 ? 0 : -1) ?? at;
 }
@@ -184,14 +198,15 @@ export function moveToWorkspace(rows: BoardRow[], from: number, delta: 1 | -1) {
 
 /** 開いたとき: いちばん急ぐ待っているエージェント → 今いるところ → 先頭の worktree */
 export function initialCursor(rows: BoardRow[]): Cursor {
-  const urgent = waitingAgents(rows).sort((a, b) => attentionRank(a.agent) - attentionRank(b.agent))[0];
+  const urgent = waitingStops(rows).sort((a, b) => attentionRank(a.agent) - attentionRank(b.agent))[0];
   return urgent ? { row: urgent.row, ref: urgent.ref } : (currentCursor(rows) ?? cursorAt(rows, Math.max(0, rows.findIndex(isSelectable))));
 }
 
 /** 今いるところ */
 export function currentCursor(rows: BoardRow[]): Cursor | undefined {
-  const row = rows.findIndex((r) => isSelectable(r) && r.current);
+  const row = rows.findIndex((r) => isStop(r) && r.current);
   const r = rows[row];
+  if (r?.kind === "workspace") return { row, ref: r.foldRef };
   return isSelectable(r) ? { row, ref: r.kind === "worktree" ? r.currentRef : r.ref } : undefined;
 }
 

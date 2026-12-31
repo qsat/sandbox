@@ -27,6 +27,8 @@ export interface Screen {
   top: number;
   query: string;
   filtering: boolean;
+  /** あれば、一覧に加える worktree を ghq 全体から探している。loaded は、ghq 全体を読み終えたか */
+  adding?: { loaded: boolean };
   focused: boolean;
   /** 移動しても閉じない（ペインで動いている） */
   resident: boolean;
@@ -177,7 +179,7 @@ function headerLines(s: Screen, width: number) {
   const usage = candidates.find((text) => visibleWidth(left) + visibleWidth(text) + 1 <= width) ?? "";
   if (s.changes) return [spread(left, usage, width)];
   const found = s.rows.filter(isSelectable).length;
-  const filter = s.filtering || s.query ? [spread(`${c.accent(ICON.search)}  ${s.query}${s.filtering ? "\x1b[7m \x1b[0m" : ""}`, c.dim(`${found}`), width)] : [];
+  const filter = s.filtering || s.query ? [spread(`${c.accent(s.adding ? "+" : ICON.search)}  ${s.query}${s.filtering ? "\x1b[7m \x1b[0m" : ""}`, c.dim(`${found}`), width)] : [];
   return [spread(left, usage, width), ...filter];
 }
 
@@ -325,11 +327,12 @@ const KEYS: [string, string][] = [
   ["C-d C-u", "Half page"],
   ["g G", "First / last"],
   ["Enter", "Go / fold repo"],
-  ["/ +", "Filter / all ghq"],
+  ["/", "Filter"],
+  ["+", "Add worktree"],
   ["n", "Start claude"],
   ["R", "Resume"],
   ["s", "Stop / delete"],
-  ["x", "Close session"],
+  ["x", "Close / remove"],
   ["d", "Changes, commits"],
   ["b", "Open on GitHub"],
   ["p", "Detailed rows"],
@@ -362,7 +365,7 @@ function listLines(s: Screen, width: number, height: number) {
   const top = scrollTo(s.top, s.at.row, s.rows.length, height);
   const words = filterWords(s.query);
   const lines = s.rows.slice(top, top + height).map((r, i) => renderRow(r, top + i, s, words, width));
-  if (s.rows.length === 0) lines.push(pad(s.colors.dim(!s.loaded ? " Loading…" : s.query ? " No matches" : " Nothing yet (a: show all)"), width));
+  if (s.rows.length === 0) lines.push(pad(s.colors.dim(!(s.adding ?? s).loaded ? " Loading…" : s.query ? " No matches" : s.adding ? " Type to search ghq" : " Nothing yet (+: add)"), width));
   while (lines.length < height) lines.push(pad("", width));
   return { lines, top };
 }

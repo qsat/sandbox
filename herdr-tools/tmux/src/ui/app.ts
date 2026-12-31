@@ -3,8 +3,10 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { agentDisplayName } from "@herdr-tools/utils/agent-display-name";
 import { basename } from "@herdr-tools/utils/basename";
+import { readFolded, toggleFolded } from "../fold-state";
+import type { WorkspaceNode, WorktreeNode } from "@herdr-tools/ws-core";
 import type { TmuxNavigator } from "../navigator";
-import { agentAt, boardRows, countByStatus, currentCursor, cursorAt, initialCursor, isSelectable, moveAmong, moveBy, moveInRow, moveToWaiting, moveToWorkspace, reselect, type Cursor } from "./board";
+import { agentAt, boardRows, countByStatus, currentCursor, cursorAt, initialCursor, isSelectable, moveAmong, moveBy, moveInRow, moveToWaiting, moveToWorkspace, reselect, worktreeCandidates, type Cursor } from "./board";
 import { changeRows, isOpenable, moveToSection, type ChangeRow, type OpenCommit } from "../plans/branch-changes";
 import type { PullRequestLookup } from "../plans/pull-request";
 import { worktreeDisplayName } from "@herdr-tools/utils/worktree-display-name";
@@ -48,7 +50,7 @@ function watchTmuxFocus(onChange: () => void): FSWatcher | undefined {
  * - residentPane なし（popup）: 移動すると閉じる
  * - residentPane あり（ペイン）: 移動しても閉じない。Esc で元のペインへ戻り、q で閉じる
  */
-export async function runUi(nav: TmuxNavigator, opts: { client?: string; residentPane?: string; theme: AppTheme }) {
+export async function runUi(nav: TmuxNavigator, opts: { client?: string; residentPane?: string; theme: AppTheme; /** 畳んだ workspace を覚えるファイル */ foldedPath: string }) {
   const out = process.stdout;
   const stdin = process.stdin;
   if (!stdin.isTTY) throw new Error("ws ui は端末（tmux のペインか popup）から実行してください");
@@ -143,12 +145,60 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
     previewTimer = setTimeout(() => void loadPreview(), 60); // 押し続けている間は読まない
   };
 
-  /** 畳んだ workspace のパス。この画面を閉じるまで覚える */
-  const folded = new Set<string>();
-  const rowsNow = () => (view ? boardRows(view.snap.tree, view.idx, { query: s.query, expanded: s.expanded || s.all, folded }) : []);
+  /** ghq の全 worktree。+ で探している間だけ使う */
+  let candidates: View | undefined;
+  let beforeAdding = s.at;
+  /** 加えた worktree。一覧に出たら、そこを選ぶ */
+  let added: string | undefined;
+  const rowsNow = () => {
+    if (s.adding) return candidates ? worktreeCandidates(candidates.snap.tree, candidates.idx, s.query) : [];
+    return view ? boardRows(view.snap.tree, view.idx, { query: s.query, expanded: s.expanded || s.all, folded: readFolded(opts.foldedPath) }) : [];
+  };
+
+  const startAdding = async () => {
+    const adding = { loaded: false };
+    beforeAdding = s.at;
+    candidates = undefined;
+    s.adding = adding;
+    s.filtering = true;
+    s.rows = rowsNow();
+    select({ row: 0 });
+    try {
+      const all = await nav.view({ allEntries: true });
+      if (s.adding !== adding) return;
+      candidates = all;
+      adding.loaded = true;
+      setQuery(s.query);
+    } catch (e) {
+      if (s.adding !== adding) return;
+      stopAdding();
+      say(`Load failed: ${(e as Error).message}`, true);
+    }
+    render();
+  };
+  const stopAdding = () => {
+    s.adding = undefined;
+    s.filtering = false;
+    s.query = "";
+    s.rows = rowsNow();
+    select(reselect(s.rows, beforeAdding));
+  };
+  /** tmux セッションがある worktree は一覧に出るので、移らずにセッションだけを作る */
+  const addWorktree = async (path: string) => {
+    const { created } = await nav.addSession(path);
+    const workspace = candidates?.snap.tree.workspaces.find((w) => w.worktrees.some((wt) => wt.path === path));
+    if (workspace && readFolded(opts.foldedPath).has(workspace.path)) toggleFolded(opts.foldedPath, workspace.path);
+    added = path;
+    stopAdding();
+    return `${created ? "Added" : "Already listed"}: ${basename(path)}`;
+  };
 
   const toggleFold = (path: string) => {
-    if (!folded.delete(path)) folded.add(path);
+    try {
+      toggleFolded(opts.foldedPath, path);
+    } catch (e) {
+      return say(`Fold failed: ${(e as Error).message}`, true);
+    }
     s.rows = rowsNow();
     select(reselect(s.rows, s.at));
   };
@@ -235,7 +285,11 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
       s.usage = next.snap.usage;
       const current = currentCursor(s.rows);
             // 操作していない間は、今いる場所にカーソルを付いていかせる
-      if (!s.loaded) select(initialCursor(s.rows));
+      const addedRow = s.adding ? -1 : s.rows.findIndex((r) => r.kind === "worktree" && r.ref === added);
+      if (addedRow >= 0) {
+        select({ row: addedRow, ref: added });
+        added = undefined;
+      } else if (!s.loaded) select(initialCursor(s.rows));
       else if (!s.focused && current && current.ref !== currentBefore) {
         select(current);
         if (s.changes) openChanges(); // 変更を出しているときは、今いる worktree のものに替える
@@ -346,9 +400,32 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
       answer = run;
     };
 
+    /** 一覧に出る理由（エージェントと tmux セッション）を無くす。ファイルには触れない */
+    const askToRemove = (workspace: WorkspaceNode) => {
+      const sessionOf = (wt: WorktreeNode) => view?.idx.sessionOf(wt.path)?.name;
+      const used = workspace.worktrees.filter((wt) => wt.agents.length > 0 || sessionOf(wt));
+      if (used.length === 0) return say("No agents or sessions to close");
+      const here = view?.idx.facts.panes.find((p) => p.current)?.session;
+      const isHere = (wt: WorktreeNode) => here !== undefined && sessionOf(wt) === here;
+      const agents = used.flatMap((wt) => wt.agents).filter((a) => a.alive).length;
+      const sessions = used.filter(sessionOf).length;
+      const effects = [
+        ...(agents ? [`stop ${agents} agent${agents > 1 ? "s" : ""}`] : []),
+        ...(sessions ? [`close ${sessions} session${sessions > 1 ? "s" : ""}`] : []),
+        ...(used.some(isHere) ? ["leave tmux (you are here)"] : []),
+      ];
+      const name = basename(workspace.path);
+      ask(`Remove ${name}? ${effects.length ? `Will ${effects.join(", ")}. ` : ""}Files stay.`, async () => {
+        // 今いるセッションを閉じると、この画面も終わるので最後にする
+        for (const wt of [...used].sort((a, b) => Number(isHere(a)) - Number(isHere(b)))) await nav.closeSessionOf(wt.path, { stopAgents: true });
+        return `Removed: ${name}`;
+      });
+    };
+
     const escape = () => {
       if (s.help) s.help = false;
       else if (s.changes) s.changes = undefined;
+      else if (s.adding) stopAdding();
       else if (s.filtering || s.query) {
         s.filtering = false;
         setQuery("");
@@ -434,10 +511,8 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
           return select(moveToWaiting(s.rows, s.at, 1));
         case "prevWaiting":
           return select(moveToWaiting(s.rows, s.at, -1));
-        case "filterAll":
-          s.all = true;
-          s.filtering = true;
-          return void reload();
+        case "add":
+          return void startAdding();
         case "filter":
           s.filtering = true;
           return;
@@ -479,6 +554,7 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
           return select(reselect(s.rows, before));
         }
         case "go": {
+          if (s.adding) return r && void act(() => addWorktree(r.worktree.path));
           const row = s.rows[s.at.row];
           if (row?.kind === "workspace" && row.foldable) return toggleFold(row.workspace.path);
           return r && void goWith(() => nav.goRef(s.at.ref ?? r.ref, { client: opts.client }));
@@ -500,6 +576,8 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
           });
         }
         case "closeSession": {
+          const row = s.rows[s.at.row];
+          if (row?.kind === "workspace" && row.foldable) return askToRemove(row.workspace);
           if (!r || r.kind === "pane") return;
           const { path } = r.worktree;
           // 今いるセッションを閉じると、端末が tmux から切り離される

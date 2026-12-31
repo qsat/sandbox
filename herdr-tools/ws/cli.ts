@@ -9,6 +9,8 @@ import { composeFromEnv } from "./src/compose-from-env";
 import { readAppTheme } from "./src/read-app-theme";
 import { readDefaultClaudeArgs } from "./src/read-default-claude-args";
 
+const cacheFile = (name: string) => join(process.env.XDG_CACHE_HOME || join(process.env.HOME || homedir(), ".cache"), "herdr-tools", name);
+
 const USAGE = `ws - エージェントを workspace > worktree > agent で一覧・移動する
 
 使い方:
@@ -221,7 +223,7 @@ async function main(argv: string[]) {
     case "next": {
       if (p.positional.length) throw new Error("ws next [--prev] [--client <name> | --from-app] [--list]");
       const r = await nav.cycleAgents({
-        recordPath: join(process.env.XDG_CACHE_HOME || join(process.env.HOME || homedir(), ".cache"), "herdr-tools", "next-last.json"),
+        recordPath: cacheFile("next-last.json"),
         prev: has(p, "--prev"), client: str(p, "--client"), fromApp: goOpts.fromApp, listOnly: has(p, "--list") });
       if (goOpts.fromApp && r.message) process.stderr.write(r.message + "\n");
       if (has(p, "--list")) {
@@ -278,7 +280,7 @@ async function main(argv: string[]) {
     case "ui": {
       // tmux の popup の中には TMUX_PANE が無い。ペインで動いていれば、移動しても閉じずに残る
       const pane = process.env.TMUX ? process.env.TMUX_PANE : undefined;
-      await runUi(nav, { client: str(p, "--client"), residentPane: pane, theme: readAppTheme() });
+      await runUi(nav, { client: str(p, "--client"), residentPane: pane, theme: readAppTheme(), foldedPath: cacheFile("ui-folded.json") });
       if (pane) await nav.sidebar.close(pane);
       return 0;
     }

@@ -173,6 +173,18 @@ export class TmuxNavigator {
     return this.go(target, view, opts);
   }
 
+  /** worktree の tmux セッションを、画面を移さずに作る。もうあれば作らない */
+  async addSession(path: string) {
+    const view = await this.view({ alsoShow: [path] });
+    const target = resolveRef(view.snap, path);
+    if (!target) throw new Error(`見つかりません: ${path}`);
+    if (view.idx.sessionOf(target.worktree.path)) return { created: false };
+    const { name, steps } = ensureSession(target.worktree, view.idx, path);
+    if (steps.length === 0) throw new Error(`Session name in use: ${name}`);
+    for (const step of steps) await this.run(step);
+    return { created: true };
+  }
+
   async startAgentAndTalkHere(path: string, launch: AgentLaunch) {
     const agent = await this.core.startAgent(path, launch);
     const pane = this.env.TMUX ? this.env.TMUX_PANE : undefined;

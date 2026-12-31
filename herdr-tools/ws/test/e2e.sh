@@ -288,12 +288,17 @@ ui_drive "$UI" jjq || UI_EXIT=$?
 check "q で閉じる" "exit=$UI_EXIT" "exit=0"
 UNLISTED="$GHQ_ROOT/github.com/o/unlisted"
 git init -q -b main "$UNLISTED"
+git init -q -b main "$GHQ_ROOT/github.com/o/not-chosen"
 ui_drive "$UI" /unlisted $'\r' sleep:1 q $'\e' sleep:0.2 q
 check "/ では、一覧に出ていないリポジトリは見つからない" "$(t has-session -t =unlisted 2>/dev/null && echo 1 || echo 0)" "0"
-ui_drive "$UI" +unlisted sleep:2 $'\r' sleep:1 q $'\e' sleep:0.2 q
-check "+ なら ghq の全 worktree から見つかり、Enter で移る" "$(client_session)" "unlisted"
-ws go "$FEAT" --client "$CLIENT"
-t kill-session -t =unlisted
+BEFORE_ADDING="$(client_session)"
+ui_drive "$UI" + 'wait:Type to search ghq' unlisted sleep:0.5 $'\r' 'wait:Added: unlisted' sleep:0.5 q
+check "+ で探して Enter を押すと、画面を移さずに一覧に加える" "$(client_session) $(ws list --json | jq -r '[.workspaces[].worktrees[].path | select(endswith("/unlisted"))] | length')" "$BEFORE_ADDING 1"
+check "選ばなかったリポジトリは、一覧に出さない" "$(out_has "$UI" not-chosen && echo shown || echo hidden)" "hidden"
+ui_drive "$UI" GKx 'wait:Remove unlisted?' n sleep:0.5 q
+check "リポジトリ名の行で x のあと y 以外を押すと消さない" "$(t has-session -t =unlisted 2>/dev/null && echo 1 || echo 0)" "1"
+ui_drive "$UI" GKx 'wait:Remove unlisted?' y 'wait:Removed: unlisted' q
+check "x と y で一覧から消え、ファイルは残る" "$(ws list --json | jq -r '[.workspaces[].worktrees[].path | select(endswith("/unlisted"))] | length') $([ -d "$UNLISTED/.git" ] && echo kept)" "0 kept"
 
 echo "ui の d（変更とコミット）"
 echo staged > "$FEAT/e2e-staged.txt"; git -C "$FEAT" add e2e-staged.txt; echo new > "$FEAT/e2e-new.txt"
@@ -330,7 +335,14 @@ t send-keys -t "$SIDE" g Enter
 side_hides() { ! side_shows "$1"; }
 until_ok side_hides 'feat-auth'
 check "リポジトリ名の行で Enter を押すと、worktree を畳む" "$(side_shows 'feat-auth' && echo shown || echo hidden)" "hidden"
-t send-keys -t "$SIDE" Enter
+t send-keys -t "$SIDE" q
+side_closed() { [ -z "$(side_pane)" ]; }
+until_ok side_closed
+ws sidebar --pane "$API_PANE"
+SIDE="$(side_pane)"
+until_ok side_shows 'worktrees'
+check "閉じて開き直しても、畳んだまま" "$(side_shows 'worktrees' && ! side_shows 'feat-auth' && echo folded)" "folded"
+t send-keys -t "$SIDE" g Enter
 until_ok side_shows 'feat-auth'
 check "もう一度 Enter を押すと、開く" "$(side_shows 'feat-auth' && echo shown || echo hidden)" "shown"
 ws sidebar --pane "$SIDE"
@@ -499,6 +511,16 @@ echo '{ "claudeArgs": "--permission-mode bypassPermissions" }' >"$XDG_CONFIG_HOM
 check "設定ファイルの書き方が誤りなら起動しない" "$(ws new "$FEAT" 2>&1 | grep -c 'claudeArgs は文字列の配列で')" "1"
 check "設定ファイルが誤りでも hook は失敗しない" "$(echo '{"session_id":"x"}' | ws hook session-start; echo $?)" "0"
 rm "$XDG_CONFIG_HOME/herdr-tools/config.json"
+
+echo "ui のリポジトリ名の行の x（エージェントを止めて一覧から消す）"
+REMOVED_AGENT="$(ws new "$UNLISTED" | cut -f1)"
+KEPT_AGENT="$(ws new "$FEAT" | cut -f1)"
+agent_ids() { ws list --json | jq -r '.workspaces[].worktrees[].agents[].id'; }
+listed() { agent_ids | grep -qx "$1" && echo yes || echo no; }
+check "消す前は、両方のエージェントが一覧にある" "$(listed "$REMOVED_AGENT") $(listed "$KEPT_AGENT")" "yes yes"
+ui_drive "$UI" GKx 'wait:Will stop 1 agent' y 'wait:Removed: unlisted' q
+check "そのリポジトリのエージェントだけを止め、ほかのリポジトリのものは残す" "$(listed "$REMOVED_AGENT") $(listed "$KEPT_AGENT")" "no yes"
+ws stop "$KEPT_AGENT" >/dev/null
 
 echo
 echo "E2E: $pass checks passed"

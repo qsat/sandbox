@@ -38,6 +38,7 @@ herdr-tools/
 │   ├── sidebar.ts                ws sidebar のペインを開く・持ってくる・閉じる（判断は plans/sidebar.ts）
 │   ├── list-json.ts              ws list --json の形（ListedTree）
 │   ├── sidebar-order.ts          サイドバー（mod）の行の並びと、ws step が次・前の行を選ぶ処理、畳んだ workspace の共有状態のキー。mod と共有する。I/O なし
+│   ├── fold-state.ts             ws ui で畳んだリポジトリを読み書きするファイル
 │   ├── step-state.ts             ws step が読むファイル（mod が畳んだ workspace）と、ws next が読み書くファイル（前回の巡回の記録）
 │   └── ui/                       ws ui の画面。board（行の並び・カーソル・絞り込み）/ view（描画）/ keys は I/O なし、app が端末とつなぐ。rows は ws list の出力
 ├── herdr-app/                    クライアント: Herdr app の mod（ws を exec するだけ）
@@ -433,9 +434,9 @@ tmux で今いるペインの worktree のリポジトリについて、開い�
 | `Tab` `S-Tab` | 次・前の待っているエージェント（入力待ち・エラー・完了）へ |
 | `C-d` `C-u` `g` `G` | 半画面ずつ、先頭、末尾 |
 | `/` | 絞り込み。空白で区切った語のすべてに当てはまる行（リポジトリ・ブランチ・タイトル・状態・コマンド名）を残す。`Enter` でそのまま移り、`Esc` で解く |
-| `+` | ghq の全 worktree から絞り込む（`a` で全 worktree を表示してから `/` を押すのと同じ）。`Esc` で解いても全 worktree の表示は残り、`a` で元に戻す |
-| `Enter` | そこへ移る。リポジトリ名の行では、worktree を畳む・開く。畳んだ状態は `q` で閉じるまで覚える |
-| `n` `R` `s` `x` | claude を起動、再開、停止・削除、tmux セッションを閉じる（停止と閉じるは `y` で確かめる） |
+| `+` | 一覧に worktree を加える。ghq の全 worktree をリポジトリ名とブランチ名で探し、`Enter` で選んだものの tmux セッションを作る（セッションがある worktree は一覧に出る）。画面は移らず、加えた行を選ぶので、続けて `Enter` で移るか `n` で claude を起動する。`Esc` でやめる。一覧から外すには `x` でセッションを閉じる |
+| `Enter` | そこへ移る。リポジトリ名の行では、worktree を畳む・開く。畳んだ状態は `~/.cache/herdr-tools/ui-folded.json` に残り、サイドバーと popup で共通（agent-board で畳んだ状態とは別） |
+| `n` `R` `s` `x` | claude を起動、再開、停止・削除、tmux セッションを閉じる（停止と閉じるは `y` で確かめる）。リポジトリ名の行の `x` は、そのリポジトリのエージェントをすべて止め、tmux セッションをすべて閉じて、一覧から消す。worktree とファイルは残る |
 | `d` | 選んでいる worktree の変更とコミットに切り替える（下の「変更とコミット」） |
 | `b` | worktree の GitHub のページをブラウザーで開く（`gh`）。今のブランチのプルリクエスト（`gh pr view --web`）、無ければ push 済みのブランチ、それも無ければリポジトリ。既定のブランチではリポジトリ |
 | `p` | エージェント（タイトル付き）・ペイン・使っていない worktree にも 1 行ずつ使う詳しい表示に切り替える |

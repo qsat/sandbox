@@ -39,7 +39,7 @@ const LIST: Record<string, Action> = {
   "\x04": "pageDown", // C-d
   "\x15": "pageUp", // C-u
   "/": "filter",
-  "+": "filterAll",
+  "+": "add",
   n: "new",
   R: "resume",
   s: "stop",
@@ -66,7 +66,7 @@ export type Action =
   | "prevInRow" | "nextInRow"
   | "nextWorkspace" | "prevWorkspace" | "nextWaiting" | "prevWaiting"
   | "go" | "new" | "resume" | "stop" | "closeSession" | "toggleAll" | "toggleExpanded" | "toggleChanges" | "openDiff" | "browse" | "reload"
-  | "filter" | "filterAll" | "eraseChar" | "eraseWord" | "eraseAll"
+  | "filter" | "add" | "eraseChar" | "eraseWord" | "eraseAll"
   | "help" | "escape" | "quit" | "focusIn" | "focusOut";
 
 export function actionOf(key: string, filtering: boolean): Action | undefined {

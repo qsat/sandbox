@@ -2,7 +2,7 @@ import { changeRows, type BranchChanges } from "../src/plans/branch-changes";
 import { describe, expect, test } from "bun:test";
 import { buildTree, makeLocator, type AgentRecord, type PathInspection } from "@herdr-tools/ws-core";
 import { indexTmux } from "../src/tmux-index";
-import { boardRows, currentCursor, cursorAt, initialCursor, isSelectable, moveBy, moveInRow, moveToWaiting, moveToWorkspace, reselect, scrollTo, type BoardRow } from "../src/ui/board";
+import { boardRows, currentCursor, cursorAt, initialCursor, isSelectable, moveBy, moveInRow, moveToWaiting, moveToWorkspace, reselect, scrollTo, worktreeCandidates, type BoardRow } from "../src/ui/board";
 import { boardColors } from "../src/ui/colors";
 import { commandIcon, ICON, statusGlyph } from "../src/ui/icons";
 import { visibleWidth } from "../src/ui/screen";
@@ -14,6 +14,11 @@ const infos: PathInspection[] = [A, B].map((path) => ({ path, exists: true, topl
 const agent = (id: string, cwd: string, status: AgentRecord["status"], more: Partial<AgentRecord> = {}): AgentRecord => ({ id, name: id, cwd, status, alive: true, parent: null, ...more });
 const pane = { agentId: null, dead: false, session: "a", window: "main", current: false };
 
+function candidates(query: string, more: PathInspection[] = []) {
+  const inspections = [...infos, ...more];
+  const tree = buildTree({ agents: [agent("t1", A, "working", { title: "ログイン" })], inspections, alwaysShow: inspections.map((i) => i.path), ghqRoot: "/g" });
+  return worktreeCandidates(tree, indexTmux(makeLocator(tree, inspections), { sessions: [], panes: [] }), query);
+}
 function board(agents: AgentRecord[], query = "", { expanded = false, more = [] as PathInspection[], folded = [] as string[] } = {}) {
   const inspections = [...infos, ...more];
   const tree = buildTree({ agents, inspections, alwaysShow: inspections.map((i) => i.path), ghqRoot: "/g" });
@@ -128,11 +133,26 @@ describe("リポジトリを畳む", () => {
     expect(folded[2]).toMatchObject({ waiting: [{ id: "t3" }, { id: "t4" }] });
     expect(moveToWaiting(folded, { row: 1, ref: A }, 1)).toEqual(NAME);
   });
+  test("畳んだまま開いたときも、待っているエージェントか、今いるところのある名前の行を選ぶ", () => {
+    expect(initialCursor(folded)).toEqual(NAME);
+    expect(initialCursor(board([agent("t1", A, "working")], "", { folded: [A] }))).toEqual({ row: 0, ref: `workspace:${A}` });
+  });
   test("絞り込み中は畳まず、名前の行に止まらない（Enter で移れる）", () => {
     const xs = board(agents, "x/b", { more, folded: [B] });
     expect(refs(xs)).toEqual(["workspace", B, "t2", "t3", "/g/wt/c", "t4"]);
     expect(moveBy(xs, 0, 0)).toBe(1);
   });
+});
+
+describe("一覧に加える worktree を探す", () => {
+  const more = [{ path: "/g/wt/c", exists: true, toplevel: "/g/wt/c", commonDir: `${B}/.git`, branch: "fix-c" }];
+  test("打つまでは候補を出さない", () => expect(candidates("")).toEqual([]));
+  test.each([
+    ["リポジトリ名", "x/b", ["workspace", B, "/g/wt/c"]],
+    ["ブランチ名", "fix-c", ["workspace", "/g/wt/c"]],
+    ["エージェントのタイトルでは探さない", "ログイン", []],
+  ])("%s", (_, query, expected) => expect(refs(candidates(query, more))).toEqual(expected));
+  test("カーソルは worktree にだけ止まる", () => expect(moveBy(candidates("x/b", more), 0, 0)).toBe(1));
 });
 
 describe("絞り込み", () => {
@@ -160,7 +180,7 @@ describe("画面", () => {
   const CHANGES: ChangesScreen = { path: A, repository: "api", branch: "feat", data: changed, rows: changeRows(changed, { hash: "h1", files: [{ mark: "D", path: "x/c.ts", del: 3 }] }), sel: 1, top: 0 };
 
   test("どの大きさ・状態でも、行数と幅が画面ちょうどになる（はみ出すと表示が崩れる）", () => {
-    const states: Partial<Screen>[] = [{}, { expanded: true }, { help: true }, { filtering: true, query: "ログイン" }, { confirm: "とても長い質問".repeat(10) }, { message: { text: "とても長い失敗の理由".repeat(10), error: true } }, { message: { text: "済" } }, { rows: detailed, at: { row: 2, ref: "t1" } }, { rows: board(Array.from({ length: 9 }, (_, i) => agent(`t${i}`, A, "idle"))), at: { row: 1, ref: "t8" } }, { rows: [], at: { row: 0 } }, ...[[], [A]].map((folded) => ({ rows: board(AGENTS, "", { expanded: true, folded, more: [{ path: "/g/wt/idle", exists: true, toplevel: "/g/wt/idle", commonDir: `${A}/.git`, branch: "idle" }] }), at: { row: 0, ref: `workspace:${A}` } })), { changes: CHANGES }, { changes: CHANGES, help: true }, { pullRequest: { kind: "found", pr: { number: 123456, title: "長い題名".repeat(20), state: "changes", ci: "running" } } }, { changes: CHANGES, pullRequest: { kind: "none" } }, { changes: { ...CHANGES, data: undefined, rows: [] } }];
+    const states: Partial<Screen>[] = [{}, { expanded: true }, { help: true }, { filtering: true, query: "ログイン" }, ...[false, true].map((loaded) => ({ filtering: true, adding: { loaded }, rows: [], at: { row: 0 } })), { filtering: true, query: "x/a", adding: { loaded: true }, rows: candidates("x/a"), at: { row: 1, ref: A } }, { confirm: "とても長い質問".repeat(10) }, { message: { text: "とても長い失敗の理由".repeat(10), error: true } }, { message: { text: "済" } }, { rows: detailed, at: { row: 2, ref: "t1" } }, { rows: board(Array.from({ length: 9 }, (_, i) => agent(`t${i}`, A, "idle"))), at: { row: 1, ref: "t8" } }, { rows: [], at: { row: 0 } }, ...[[], [A]].map((folded) => ({ rows: board(AGENTS, "", { expanded: true, folded, more: [{ path: "/g/wt/idle", exists: true, toplevel: "/g/wt/idle", commonDir: `${A}/.git`, branch: "idle" }] }), at: { row: 0, ref: `workspace:${A}` } })), { changes: CHANGES }, { changes: CHANGES, help: true }, { pullRequest: { kind: "found", pr: { number: 123456, title: "長い題名".repeat(20), state: "changes", ci: "running" } } }, { changes: CHANGES, pullRequest: { kind: "none" } }, { changes: { ...CHANGES, data: undefined, rows: [] } }];
     for (const columns of [20, 28, 42, 99, 100, 160])
       for (const r of [8, 11, 12, 50])
         for (const st of states) {
