@@ -3,6 +3,7 @@ export const SIDEBAR_PANE_OPTION = "@ws_sidebar";
 /** サイドバーを置く前のウィンドウの並び。サイドバーがよそへ移ったあと、元の幅に戻すためにウィンドウへ残す */
 export const LAYOUT_BEFORE_SIDEBAR_OPTION = "@ws_layout_before_sidebar";
 export const SIDEBAR_WIDTH = 28;
+export const MIN_SIDEBAR_WIDTH = 20;
 
 export interface SidebarPane {
   paneId: string;

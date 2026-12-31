@@ -383,6 +383,20 @@ until_ok side_shows 'feat-auth'
 t send-keys -t "$RESIZED_SIDE" q
 for _ in $(seq 50); do [ -z "$(side_pane)" ] && break; sleep 0.1; done
 check "出ている間にウィンドウが広がったら、閉じたあと本体のペインが端まで広がる" "$(t display-message -p -t "$RESIZED" '#{window_panes} #{window_width} #{pane_width}')" "1 180 180"
+RESIZED_PANE="$(t display-message -p -t "$RESIZED" '#{pane_id}')"
+ws sidebar --pane "$RESIZED_PANE"
+until_ok side_shows 'feat-auth'
+sleep 1 # 開いたときの幅を、サイドバーが一度見てから変える
+t resize-pane -t "$(side_pane)" -x 47
+width_saved() { [ "$(cat "$XDG_CACHE_HOME/herdr-tools/sidebar-width.json" 2>/dev/null)" = "$1" ]; }
+until_ok width_saved 47
+t send-keys -t "$(side_pane)" q
+until_ok side_closed
+ws sidebar --pane "$RESIZED_PANE"
+check "手で変えた幅は、閉じて開き直しても残る" "$(t display-message -p -t "$(side_pane)" '#{pane_width}')" "47"
+until_ok side_shows 'feat-auth'
+t send-keys -t "$(side_pane)" q
+until_ok side_closed
 t kill-session -t '=resized'
 check "--width は 20 以上の整数だけ" "$(ws sidebar --pane "$API_PANE" --width 5 2>&1 || true)" "ws: --width には 20 以上の整数を指定してください: 5"
 

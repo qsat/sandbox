@@ -4,12 +4,13 @@ import { homedir } from "node:os";
 import { join, resolve as resolvePath } from "node:path";
 import { expandHome } from "@herdr-tools/utils/expand-home";
 import { agentsInMissingWorktrees, looksLikePath, prWorktreeMessage, worktreeCreatedMessage } from "@herdr-tools/ws-core";
-import { isPaneId, itemId, itemLabel, parseEditFile, parseHunkSource, renderText, runUi, sessionsOfMissingWorktrees, toListJson, usageLine } from "@herdr-tools/tmux";
+import { isPaneId, itemId, itemLabel, MIN_SIDEBAR_WIDTH, parseEditFile, parseHunkSource, readSidebarWidth, renderText, runUi, sessionsOfMissingWorktrees, toListJson, usageLine } from "@herdr-tools/tmux";
 import { composeFromEnv } from "./src/compose-from-env";
 import { readAppTheme } from "./src/read-app-theme";
 import { readDefaultClaudeArgs } from "./src/read-default-claude-args";
 
 const cacheFile = (name: string) => join(process.env.XDG_CACHE_HOME || join(process.env.HOME || homedir(), ".cache"), "herdr-tools", name);
+const sidebarWidthFile = cacheFile("sidebar-width.json");
 
 const USAGE = `ws - エージェントを workspace > worktree > agent で一覧・移動する
 
@@ -47,7 +48,7 @@ const USAGE = `ws - エージェントを workspace > worktree > agent で一覧
                                                    プルリクエストのブランチの worktree を用意する（無ければ本体の横に作り、あれば早送りできるときだけ最新にする。エージェントは起動しない）。そのあと tmux セッションへ移る（--no-go で移らない）
   ws changes [--json] <worktree>...               worktree ごとの変更量（ベースブランチから分かれた点と作業ツリーの差の +/− 行数。未コミット・追跡されていないファイルも含む）
   ws sidebar [--pane <pane_id>] [--width <n>]      対話一覧を、今のウィンドウの左端のペインに出しておく。移動しても閉じず、ついてくる。
-                                                   もう出ていればそこへ移り、サイドバーの中で呼ぶと元のペインへ戻る（--width の既定は 28）
+                                                   もう出ていればそこへ移り、サイドバーの中で呼ぶと元のペインへ戻る（--width の既定は、前に手で変えた幅。無ければ 28）
   ws ui [--client <name>]                          対話一覧。popup では移動すると閉じ、ペインでは残る
   ws hook session-start                            Claude Code の SessionStart hook
   ws statusline [--quiet]                          Claude Code の statusLine。5h / 週の利用上限を記録して表示する
@@ -280,7 +281,7 @@ async function main(argv: string[]) {
     case "ui": {
       // tmux の popup の中には TMUX_PANE が無い。ペインで動いていれば、移動しても閉じずに残る
       const pane = process.env.TMUX ? process.env.TMUX_PANE : undefined;
-      await runUi(nav, { client: str(p, "--client"), residentPane: pane, theme: readAppTheme(), foldedPath: cacheFile("ui-folded.json") });
+      await runUi(nav, { client: str(p, "--client"), residentPane: pane, theme: readAppTheme(), foldedPath: cacheFile("ui-folded.json"), widthPath: sidebarWidthFile });
       if (pane) await nav.sidebar.close(pane);
       return 0;
     }
@@ -288,8 +289,8 @@ async function main(argv: string[]) {
       const pane = str(p, "--pane") ?? process.env.TMUX_PANE;
       if (!pane) throw new Error("--pane '#{pane_id}' を渡してください（tmux の外からは使えません）");
       const widthRaw = str(p, "--width");
-      const width = widthRaw === undefined ? undefined : Number(widthRaw);
-      if (width !== undefined && (!Number.isInteger(width) || width < 20)) throw new Error(`--width には 20 以上の整数を指定してください: ${widthRaw}`);
+      const width = widthRaw === undefined ? readSidebarWidth(sidebarWidthFile) : Number(widthRaw);
+      if (!Number.isInteger(width) || width < MIN_SIDEBAR_WIDTH) throw new Error(`--width には ${MIN_SIDEBAR_WIDTH} 以上の整数を指定してください: ${widthRaw}`);
       await nav.sidebar.toggle({ paneId: pane, command: [...thisProgram(), "ui"], width });
       return 0;
     }

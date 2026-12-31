@@ -1,16 +1,17 @@
-import { decideSidebar, isDocked, planFollow, planWidth, SIDEBAR_WIDTH, type SidebarPane } from "./plans/sidebar";
+import { decideSidebar, isDocked, planFollow, planWidth, type SidebarPane } from "./plans/sidebar";
 import { SIDEBAR_LOCK, type TmuxServer } from "./tmux-server";
+import { writeStateFile } from "./write-state-file";
 import { withDirLock } from "@herdr-tools/utils/with-dir-lock";
 
 /** サイドバーのペインを、開く・今いるウィンドウへ持ってくる・閉じる */
 export class Sidebar {
   constructor(private readonly tmux: TmuxServer) {}
 
-  toggle(opts: { paneId: string; command: string[]; width?: number }) {
+  toggle(opts: { paneId: string; command: string[]; width: number }) {
     return withDirLock(SIDEBAR_LOCK, () => this.toggleLocked(opts));
   }
 
-  private async toggleLocked(opts: { paneId: string; command: string[]; width?: number }) {
+  private async toggleLocked(opts: { paneId: string; command: string[]; width: number }) {
     const windowId = await this.tmux.windowOf(opts.paneId);
     if (!windowId) throw new Error(`ペインがありません: ${opts.paneId}`);
     const move = decideSidebar(await this.tmux.sidebars(), windowId, await this.tmux.shownWindows());
@@ -19,7 +20,7 @@ export class Sidebar {
         await this.tmux.focusLastPane(windowId);
         break;
       case "open":
-        await this.tmux.openSidebar(windowId, opts.command, opts.width ?? SIDEBAR_WIDTH);
+        await this.tmux.openSidebar(windowId, opts.command, opts.width);
         break;
       case "focus":
       case "bring":
@@ -68,12 +69,15 @@ export class Sidebar {
     if (sidebar) await this.tmux.closeSidebar(sidebar);
   }
 
-  /** 端末の大きさが変わって崩れた幅を戻し、手で変えた幅は覚える。戻り値は、次に渡す seenWindowWidth */
-  async settleWidth(paneId: string, seenWindowWidth: number | undefined) {
+  /** 端末の大きさが変わって崩れた幅を戻し、手で変えた幅は、閉じたあとも使うよう widthPath に残す。戻り値は、次に渡す seenWindowWidth */
+  async settleWidth(paneId: string, seenWindowWidth: number | undefined, widthPath: string) {
     const sidebar = (await this.tmux.sidebars()).find((s) => s.paneId === paneId);
     const plan = sidebar && planWidth(sidebar, seenWindowWidth);
     if (plan?.kind === "restore") await this.tmux.resizePaneWidth(paneId, plan.width);
-    if (plan?.kind === "remember") await this.tmux.setSidebarWidth(paneId, plan.width);
+    if (plan?.kind === "remember") {
+      await this.tmux.setSidebarWidth(paneId, plan.width);
+      writeStateFile(widthPath, plan.width);
+    }
     return sidebar?.windowWidth;
   }
 

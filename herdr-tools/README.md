@@ -39,6 +39,8 @@ herdr-tools/
 │   ├── list-json.ts              ws list --json の形（ListedTree）
 │   ├── sidebar-order.ts          サイドバー（mod）の行の並びと、ws step が次・前の行を選ぶ処理、畳んだ workspace の共有状態のキー。mod と共有する。I/O なし
 │   ├── fold-state.ts             ws ui で畳んだリポジトリを読み書きするファイル
+│   ├── sidebar-width.ts          サイドバーの、手で変えた幅を読むファイル
+│   ├── write-state-file.ts       fold-state と sidebar がファイルに書く処理
 │   ├── step-state.ts             ws step が読むファイル（mod が畳んだ workspace）と、ws next が読み書くファイル（前回の巡回の記録）
 │   └── ui/                       ws ui の画面。board（行の並び・カーソル・絞り込み）/ view（描画）/ keys は I/O なし、app が端末とつなぐ。rows は ws list の出力
 ├── herdr-app/                    クライアント: Herdr app の mod（ws を exec するだけ）
@@ -423,7 +425,7 @@ tmux で今いるペインの worktree のリポジトリについて、開い�
   tmux.conf の hook が触れるファイルを見張って追いかける（hook が無くても 3 秒以内）。ズーム中のウィンドウには、ズームが解かれてから入る。
   本体のペインがすべて終わったウィンドウは、前のウィンドウへ移って閉じる。
   もう一度 `prefix a` か `Esc` で元のペインへ戻り、`q` で閉じる。離れたウィンドウは、出す前の並びに戻す（出ている間にウィンドウの大きさが変わったら、戻さずに本体のペインを広げる）。
-  幅は 28 桁（`--width` で変える）で、手で変えた幅は覚える。端末の大きさが変わっても幅は保つ
+  幅は 28 桁（`--width` で変える）で、手で変えた幅は `~/.cache/herdr-tools/sidebar-width.json` に残り、次に開くときも使う（下限は 20 桁）。端末の大きさが変わっても幅は保つ
 - **popup**（`prefix C-a` = `ws ui`）: 大きく開いて選び、移ると閉じる。幅が 100 桁以上なら、右に会話ペインのプレビューを出す
 
 | キー | 動作 |

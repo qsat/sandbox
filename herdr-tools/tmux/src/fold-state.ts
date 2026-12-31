@@ -1,5 +1,5 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { readFileSync } from "node:fs";
+import { writeStateFile } from "./write-state-file";
 
 /** ws ui で畳んだ workspace のパス。ファイルが無い・読めない・形が違うときは、何も畳んでいないとみなす */
 export function readFolded(file: string): ReadonlySet<string> {
@@ -15,9 +15,6 @@ export function readFolded(file: string): ReadonlySet<string> {
 export function toggleFolded(file: string, workspacePath: string): ReadonlySet<string> {
   const before = readFolded(file);
   const after = new Set(before.has(workspacePath) ? [...before].filter((p) => p !== workspacePath) : [...before, workspacePath]);
-  mkdirSync(dirname(file), { recursive: true });
-  const writing = `${file}.${process.pid}`;
-  writeFileSync(writing, JSON.stringify([...after]) + "\n");
-  renameSync(writing, file);
+  writeStateFile(file, [...after]);
   return after;
 }

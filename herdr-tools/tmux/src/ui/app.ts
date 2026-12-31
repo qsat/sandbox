@@ -50,7 +50,7 @@ function watchTmuxFocus(onChange: () => void): FSWatcher | undefined {
  * - residentPane なし（popup）: 移動すると閉じる
  * - residentPane あり（ペイン）: 移動しても閉じない。Esc で元のペインへ戻り、q で閉じる
  */
-export async function runUi(nav: TmuxNavigator, opts: { client?: string; residentPane?: string; theme: AppTheme; /** 畳んだ workspace を覚えるファイル */ foldedPath: string }) {
+export async function runUi(nav: TmuxNavigator, opts: { client?: string; residentPane?: string; theme: AppTheme; /** 畳んだ workspace を覚えるファイル */ foldedPath: string; /** サイドバーの幅を覚えるファイル */ widthPath: string }) {
   const out = process.stdout;
   const stdin = process.stdin;
   if (!stdin.isTTY) throw new Error("ws ui は端末（tmux のペインか popup）から実行してください");
@@ -275,7 +275,7 @@ export async function runUi(nav: TmuxNavigator, opts: { client?: string; residen
     try {
       const all = s.all;
       const next = await nav.view({ allEntries: all });
-      if (opts.residentPane) windowWidth = await nav.sidebar.settleWidth(opts.residentPane, windowWidth).catch(() => windowWidth);
+      if (opts.residentPane) windowWidth = await nav.sidebar.settleWidth(opts.residentPane, windowWidth, opts.widthPath).catch(() => windowWidth);
       // 読んでいる間にカーソルが動いていることがあるので、選択は読み終わった今のものを使う
       const before = s.at;
       const currentBefore = currentCursor(s.rows)?.ref;
