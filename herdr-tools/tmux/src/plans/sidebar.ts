@@ -68,6 +68,11 @@ export function isDocked(s: SidebarPane) {
   return s.left === 0 && s.height === s.windowHeight;
 }
 
+/** 並びは保存したときの大きさを含む。違う大きさのウィンドウに戻すと、ペインがウィンドウの端まで広がらなくなる */
+export function layoutFits(layout: string, window: Pick<SidebarPane, "windowWidth" | "windowHeight">) {
+  return layout.split(",")[1] === `${window.windowWidth}x${window.windowHeight}`;
+}
+
 /** 本体のペインを潰さないよう、ウィンドウの半分までにする */
 export function widthIn(windowWidth: number, wanted: number) {
   return Math.max(1, Math.min(wanted, Math.floor(windowWidth / 2)));

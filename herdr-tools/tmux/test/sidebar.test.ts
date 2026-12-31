@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { withoutSidebars } from "../src/current-pane";
-import { decideSidebar, planFollow, planWidth, widthIn, type ClientView, type SidebarPane } from "../src/plans/sidebar";
+import { decideSidebar, layoutFits, planFollow, planWidth, widthIn, type ClientView, type SidebarPane } from "../src/plans/sidebar";
 
 const side = (more: Partial<SidebarPane> = {}): SidebarPane => ({ paneId: "%9", windowId: "@1", focused: false, baseWidth: 42, width: 42, left: 0, height: 50, windowWidth: 200, windowHeight: 50, windowPanes: 2, ...more });
 
@@ -50,6 +50,15 @@ describe("幅", () => {
     expect(planWidth(side({ width: 200 }), 200)).toBeUndefined();
   });
   test("ウィンドウの半分まで", () => expect([widthIn(200, 42), widthIn(60, 42)]).toEqual([42, 30]));
+});
+
+test.each([
+  ["同じ大きさなら戻せる", "aa9d,200x50,0,0,1", true],
+  ["ウィンドウの幅が変わったら戻せない", "aa9d,98x50,0,0,1", false],
+  ["ウィンドウの高さが変わったら戻せない", "aa9d,200x40,0,0,1", false],
+  ["並びを保存していなければ戻せない", "", false],
+])("サイドバーを置く前の並び: %s", (_name, layout, fits) => {
+  expect(layoutFits(layout, side())).toBe(fits);
 });
 
 test("サイドバーはペインに数えず、そこにいる間は直前のペインを今いるペインとみなす", () => {

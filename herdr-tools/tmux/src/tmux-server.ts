@@ -5,7 +5,7 @@ import { run } from "@herdr-tools/utils/run";
 import { runInteractive } from "@herdr-tools/utils/run-interactive";
 import { runOk } from "@herdr-tools/utils/run-ok";
 import { markCurrentPanes, withoutSidebars } from "./current-pane";
-import { LAYOUT_BEFORE_SIDEBAR_OPTION, SIDEBAR_PANE_OPTION, widthIn, type ClientView, type SidebarPane } from "./plans/sidebar";
+import { LAYOUT_BEFORE_SIDEBAR_OPTION, SIDEBAR_PANE_OPTION, layoutFits, widthIn, type ClientView, type SidebarPane } from "./plans/sidebar";
 
 export const AGENT_PANE_OPTION = "@ws_agent";
 /** サイドバーを置き直す間の鍵。サイドバー自身と、ほかの ws（移動・並べ直し）が同時に動かさないため */
@@ -157,7 +157,7 @@ export class TmuxServer {
     const moving = sidebar.windowId !== windowId;
     const windowWidth = moving ? await this.rememberLayout(windowId) : sidebar.windowWidth;
     await this.exec(["join-pane", "-h", "-b", "-f", "-d", "-l", String(widthIn(windowWidth, sidebar.baseWidth)), "-s", sidebar.paneId, "-t", neighbor]);
-    if (moving) await this.restoreLayout(sidebar.windowId);
+    if (moving) await this.restoreLayout(sidebar);
   }
 
   async resizePaneWidth(paneId: string, width: number) {
@@ -169,7 +169,7 @@ export class TmuxServer {
   }
 
   async closeSidebar(sidebar: SidebarPane) {
-    const layout = await this.layoutBeforeSidebar(sidebar.windowId);
+    const layout = await this.layoutBeforeSidebar(sidebar);
     // サイドバーの中から呼ぶと、ペインを閉じた時点でこのプロセスも終わるので、並びを戻すところまでを 1 回の呼び出しで頼む
     await run(this.bin, this.argv(["kill-pane", "-t", sidebar.paneId, ...(layout ? [";", "select-layout", "-t", sidebar.windowId, layout] : [])]));
   }
@@ -180,15 +180,17 @@ export class TmuxServer {
     return Number(width);
   }
 
-  private async layoutBeforeSidebar(windowId: string) {
-    const r = await run(this.bin, this.argv(["show-options", "-w", "-q", "-v", "-t", windowId, LAYOUT_BEFORE_SIDEBAR_OPTION]));
-    return r.code === 0 ? r.stdout.trim() : "";
+  /** サイドバーを置いた後にウィンドウの大きさが変わっていれば、戻せる並びは無い（空） */
+  private async layoutBeforeSidebar(sidebar: SidebarPane) {
+    const r = await run(this.bin, this.argv(["show-options", "-w", "-q", "-v", "-t", sidebar.windowId, LAYOUT_BEFORE_SIDEBAR_OPTION]));
+    const layout = r.code === 0 ? r.stdout.trim() : "";
+    return layoutFits(layout, sidebar) ? layout : "";
   }
 
   /** ウィンドウが無くなった・ペインの数が変わったときは戻せないので、何もしない */
-  private async restoreLayout(windowId: string) {
-    const layout = await this.layoutBeforeSidebar(windowId);
-    if (layout) await run(this.bin, this.argv(["select-layout", "-t", windowId, layout]));
+  private async restoreLayout(sidebar: SidebarPane) {
+    const layout = await this.layoutBeforeSidebar(sidebar);
+    if (layout) await run(this.bin, this.argv(["select-layout", "-t", sidebar.windowId, layout]));
   }
 
   async focusPane(paneId: string) {

@@ -348,6 +348,15 @@ sleep 0.3
 t send-keys -t "$SIDE" Escape q
 for _ in $(seq 50); do [ -z "$(side_pane)" ] && break; sleep 0.1; done
 check "q で閉じ、元の並びに戻る" "$(side_pane)|$(t display-message -p -t "$API_WINDOW" '#{window_layout}')" "|$LAYOUT"
+RESIZED="$(t new-session -d -P -F '#{window_id}' -s resized -x 100 -y 40 cat)"
+ws sidebar --pane "$(t display-message -p -t "$RESIZED" '#{pane_id}')"
+RESIZED_SIDE="$(side_pane)"
+t resize-window -t "$RESIZED" -x 180 -y 40
+until_ok side_shows 'feat-auth'
+t send-keys -t "$RESIZED_SIDE" q
+for _ in $(seq 50); do [ -z "$(side_pane)" ] && break; sleep 0.1; done
+check "出ている間にウィンドウが広がったら、閉じたあと本体のペインが端まで広がる" "$(t display-message -p -t "$RESIZED" '#{window_panes} #{window_width} #{pane_width}')" "1 180 180"
+t kill-session -t '=resized'
 check "--width は 20 以上の整数だけ" "$(ws sidebar --pane "$API_PANE" --width 5 2>&1 || true)" "ws: --width には 20 以上の整数を指定してください: 5"
 
 echo "close（tmux セッションを閉じる。エージェントは止めない）"
